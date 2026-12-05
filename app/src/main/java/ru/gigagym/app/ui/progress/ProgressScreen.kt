@@ -1,0 +1,779 @@
+package ru.gigagym.app.ui.progress
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.data.db.entity.BodyWeightEntity
+import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
+import ru.gigagym.app.data.db.entity.CardioLogEntity
+import ru.gigagym.app.domain.Metrics
+import ru.gigagym.app.domain.format
+import ru.gigagym.app.ui.components.AppCard
+import ru.gigagym.app.ui.components.BarChart
+import ru.gigagym.app.ui.components.BigButton
+import ru.gigagym.app.ui.components.DividerLine
+import ru.gigagym.app.ui.components.EmptyState
+import ru.gigagym.app.ui.components.LineChart
+import ru.gigagym.app.ui.components.LoadingScreen
+import ru.gigagym.app.ui.components.ScreenTopBar
+import ru.gigagym.app.ui.components.SectionTitle
+import ru.gigagym.app.ui.components.StatTile
+import ru.gigagym.app.ui.components.TextAction
+import ru.gigagym.app.ui.util.ConfirmDialog
+import ru.gigagym.app.ui.util.numberInputDialog
+import ru.gigagym.app.util.Dates
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+@Composable
+fun ProgressScreen(
+    viewModel: ProgressViewModel,
+    onBack: () -> Unit,
+    onOpenGoals: () -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    var showWeightDialog by remember { mutableStateOf(false) }
+    var measurementToEdit by remember { mutableStateOf<BodyMeasurementEntity?>(null) }
+    var showMeasurementDialog by remember { mutableStateOf(false) }
+    var measurementToDelete by remember { mutableStateOf<BodyMeasurementEntity?>(null) }
+    var showCardioDialog by remember { mutableStateOf(false) }
+    var weightToDelete by remember { mutableStateOf<BodyWeightEntity?>(null) }
+    var cardioToDelete by remember { mutableStateOf<CardioLogEntity?>(null) }
+    var showAllRecords by remember { mutableStateOf(false) }
+    val shownRecords = remember(state.records, showAllRecords) {
+        if (showAllRecords) state.records else state.records.take(10)
+    }
+
+    Scaffold(
+        topBar = { ScreenTopBar(title = "Прогресс", onBack = onBack) },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        if (state.loading) {
+            LoadingScreen(modifier = Modifier.padding(padding))
+            return@Scaffold
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { OverviewCard(state) }
+
+            item { SectionTitle("Цели") }
+            item {
+                BigButton(
+                    text = "Мои цели",
+                    onClick = onOpenGoals,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Star, contentDescription = null)
+                }
+            }
+
+            item { SectionTitle("Рекорды") }
+            if (state.records.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "Рекордов пока нет",
+                        text = "Заверши тренировку с рабочими подходами — здесь появятся личные рекорды.",
+                    )
+                }
+            } else {
+                items(shownRecords, key = { "record-${it.exerciseId}" }) { record -> RecordCard(record) }
+                if (state.records.size > 10) {
+                    item {
+                        TextAction(
+                            text = if (showAllRecords) "Свернуть" else "Показать все (${state.records.size})",
+                            onClick = { showAllRecords = !showAllRecords },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            item { SectionTitle("Вес тела") }
+            item {
+                BodyWeightCard(
+                    state = state,
+                    onAdd = { showWeightDialog = true },
+                    onDelete = { weightToDelete = it },
+                )
+            }
+
+            item { SectionTitle("Замеры тела") }
+            item {
+                BodyMeasurementCard(
+                    measurements = state.measurements,
+                    onAdd = { measurementToEdit = null; showMeasurementDialog = true },
+                    onEdit = { measurementToEdit = it; showMeasurementDialog = true },
+                    onDelete = { measurementToDelete = it },
+                )
+            }
+
+            item { SectionTitle("Объём по неделям") }
+            item { WeeklyVolumeCard(state) }
+
+            item { SectionTitle("Кардио") }
+            item {
+                BigButton(
+                    text = "Добавить кардио",
+                    onClick = { showCardioDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                }
+            }
+            if (state.cardio.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "Кардио пока нет",
+                        text = "Добавь пробежку, велосипед или дорожку — дистанция, время и пульс будут здесь.",
+                    )
+                }
+            } else {
+                items(state.cardio, key = { "cardio-${it.id}" }) { log ->
+                    CardioCard(log = log, onDelete = { cardioToDelete = log })
+                }
+            }
+        }
+    }
+
+    if (showWeightDialog) {
+        numberInputDialog(
+            title = "Записать вес",
+            initial = state.currentWeightKg,
+            unit = "Вес, кг",
+            onDismiss = { showWeightDialog = false },
+            onConfirm = { kg ->
+                showWeightDialog = false
+                viewModel.addBodyWeight(kg)
+            },
+        )
+    }
+
+    if (showMeasurementDialog) {
+        BodyMeasurementDialog(
+            measurement = measurementToEdit,
+            onDismiss = { showMeasurementDialog = false },
+            onConfirm = { type, date, centimeters ->
+                viewModel.saveBodyMeasurement(type, date, centimeters, measurementToEdit)
+                showMeasurementDialog = false
+            },
+        )
+    }
+
+    if (showCardioDialog) {
+        CardioDialog(
+            onDismiss = { showCardioDialog = false },
+            onConfirm = { distanceKm, durationSec, pulse, note ->
+                showCardioDialog = false
+                viewModel.addCardio(distanceKm, durationSec, pulse, note)
+            },
+        )
+    }
+
+    weightToDelete?.let { weight ->
+        ConfirmDialog(
+            title = "Удалить запись веса?",
+            text = "${Dates.shortWithYear(LocalDate.ofEpochDay(weight.epochDay))}, " +
+                "${weight.kg.format()} кг. Запись исчезнет из графика.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteBodyWeight(weight.id)
+                weightToDelete = null
+            },
+            onDismiss = { weightToDelete = null },
+        )
+    }
+
+    cardioToDelete?.let { log ->
+        ConfirmDialog(
+            title = "Удалить кардио?",
+            text = "${Dates.shortWithYear(LocalDate.ofEpochDay(log.epochDay))}, " +
+                "${log.distanceKm.format()} км. Запись исчезнет из истории.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteCardio(log.id)
+                cardioToDelete = null
+            },
+            onDismiss = { cardioToDelete = null },
+        )
+    }
+
+    measurementToDelete?.let { measurement ->
+        ConfirmDialog(
+            title = "Удалить замер?",
+            text = "${measurementTypeName(measurement.type)}, " +
+                "${Dates.shortWithYear(LocalDate.ofEpochDay(measurement.epochDay))}, " +
+                "${measurement.centimeters.format()} см.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteBodyMeasurement(measurement.id)
+                measurementToDelete = null
+            },
+            onDismiss = { measurementToDelete = null },
+        )
+    }
+}
+
+@Composable
+private fun OverviewCard(state: ProgressUiState) {
+    AppCard {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = state.streakWeeks.toString(),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.padding(bottom = 6.dp)) {
+                Text(
+                    text = "${weeksWord(state.streakWeeks)} подряд",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "серия тренировок",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        DividerLine()
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile(
+                label = "тренировок",
+                value = state.totalSessions.toString(),
+                modifier = Modifier.weight(1f),
+                hint = "завершено",
+            )
+            StatTile(
+                label = "объём",
+                value = volumeText(state.totalVolumeKg),
+                modifier = Modifier.weight(1f),
+                hint = "за всё время",
+            )
+            StatTile(
+                label = "вес",
+                value = state.currentWeightKg?.let { "${it.format()} кг" } ?: "—",
+                modifier = Modifier.weight(1f),
+                hint = state.weightChange30d?.let { "${signedKg(it)} за 30 дней" } ?: "нет динамики",
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecordCard(record: RecordUi) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = record.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${record.bestWeightKg.format()} кг × ${record.reps}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "расчётный максимум ${record.e1rmKg.format()} кг",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                record.date?.let {
+                    Text(
+                        text = Dates.shortWithYear(it),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BodyWeightCard(
+    state: ProgressUiState,
+    onAdd: () -> Unit,
+    onDelete: (BodyWeightEntity) -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Текущий вес",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = state.currentWeightKg?.let { "${it.format()} кг" } ?: "—",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            }
+            state.weightChange30d?.let { change ->
+                Text(
+                    text = "${signedKg(change)} за 30 дней",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (state.weights.size >= 2) {
+            Spacer(Modifier.height(12.dp))
+            val chartWeights = remember(state.weights) { state.weights.takeLast(30) }
+            val points = remember(chartWeights) { chartWeights.map { it.kg.toFloat() } }
+            LineChart(
+                points = points,
+                height = 120.dp,
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Text(
+                    text = Dates.short(LocalDate.ofEpochDay(chartWeights.first().epochDay)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = Dates.short(LocalDate.ofEpochDay(chartWeights.last().epochDay)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (state.weights.isEmpty()) {
+                    "Добавь вес, чтобы видеть динамику."
+                } else {
+                    "Добавь второй замер, чтобы увидеть график."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        BigButton(
+            text = "Записать вес",
+            onClick = onAdd,
+            modifier = Modifier.fillMaxWidth(),
+            tonal = true,
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+        }
+
+        if (state.weights.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            DividerLine()
+            val recent = remember(state.weights) { state.weights.takeLast(5).asReversed() }
+            recent.forEach { weight ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = Dates.shortWithYear(LocalDate.ofEpochDay(weight.epochDay)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${weight.kg.format()} кг",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    IconButton(
+                        onClick = { onDelete(weight) },
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Удалить запись веса",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BodyMeasurementCard(
+    measurements: List<BodyMeasurementEntity>,
+    onAdd: () -> Unit,
+    onEdit: (BodyMeasurementEntity) -> Unit,
+    onDelete: (BodyMeasurementEntity) -> Unit,
+) {
+    AppCard {
+        listOf("CHEST", "WAIST", "ARM").forEach { type ->
+            val latest = measurements.firstOrNull { it.type == type }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(measurementTypeName(type), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        latest?.let {
+                            "${it.centimeters.format()} см · ${Dates.shortWithYear(LocalDate.ofEpochDay(it.epochDay))}"
+                        } ?: "Пока нет замеров",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                latest?.let {
+                    TextButton(onClick = { onEdit(it) }) { Text("Изменить") }
+                }
+            }
+        }
+        BigButton(
+            text = "Добавить замер",
+            onClick = onAdd,
+            modifier = Modifier.fillMaxWidth(),
+            tonal = true,
+        ) { Icon(Icons.Filled.Add, contentDescription = null) }
+
+        if (measurements.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            DividerLine()
+            measurements.take(10).forEach { measurement ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${measurementTypeName(measurement.type)} · " +
+                            Dates.shortWithYear(LocalDate.ofEpochDay(measurement.epochDay)),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "${measurement.centimeters.format()} см",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(onClick = { onEdit(measurement) }) { Text("Изменить") }
+                    IconButton(onClick = { onDelete(measurement) }, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Удалить замер")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BodyMeasurementDialog(
+    measurement: BodyMeasurementEntity?,
+    onDismiss: () -> Unit,
+    onConfirm: (String, LocalDate, Double) -> Unit,
+) {
+    var type by remember(measurement) { mutableStateOf(measurement?.type ?: "CHEST") }
+    var dateText by remember(measurement) {
+        mutableStateOf(measurement?.let { LocalDate.ofEpochDay(it.epochDay).toString() } ?: LocalDate.now().toString())
+    }
+    var valueText by remember(measurement) {
+        mutableStateOf(measurement?.centimeters?.format().orEmpty())
+    }
+    val date = runCatching { LocalDate.parse(dateText) }.getOrNull()
+    val centimeters = valueText.replace(',', '.').toDoubleOrNull()
+    val valid = type in setOf("CHEST", "WAIST", "ARM") &&
+        date != null && centimeters != null && centimeters.isFinite() && centimeters > 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (measurement == null) "Добавить замер" else "Изменить замер") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Область измерения")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("CHEST", "WAIST", "ARM").forEach { option ->
+                        TextButton(onClick = { type = option }) {
+                            Text(
+                                text = measurementTypeName(option),
+                                fontWeight = if (type == option) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = dateText,
+                    onValueChange = { dateText = it.take(10) },
+                    label = { Text("Дата (ГГГГ-ММ-ДД)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = valueText,
+                    onValueChange = { valueText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8) },
+                    label = { Text("Обхват, см") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { onConfirm(type, date ?: return@TextButton, centimeters ?: return@TextButton) },
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+private fun measurementTypeName(type: String): String = when (type) {
+    "CHEST" -> "Грудь"
+    "WAIST" -> "Талия"
+    "ARM" -> "Рука"
+    else -> "Замер"
+}
+
+@Composable
+private fun WeeklyVolumeCard(state: ProgressUiState) {
+    AppCard {
+        val values = remember(state.weeklyVolume) { state.weeklyVolume.map { it.volumeKg.toFloat() } }
+        val labels = remember(state.weeklyVolume) { state.weeklyVolume.map { Dates.short(it.weekStart) } }
+        BarChart(values = values, labels = labels)
+        Spacer(Modifier.height(10.dp))
+        val totalKg = remember(state.weeklyVolume) { state.weeklyVolume.sumOf { it.volumeKg } }
+        val sessions = remember(state.weeklyVolume) { state.weeklyVolume.sumOf { it.sessions } }
+        Text(
+            text = "За 12 недель: ${volumeText(totalKg)} · $sessions ${sessionsWord(sessions)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CardioCard(log: CardioLogEntity, onDelete: () -> Unit) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = Dates.shortWithYear(LocalDate.ofEpochDay(log.epochDay)),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "${log.distanceKm.format()} км · ${Dates.seconds(log.durationSec)}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val details = buildList {
+                    Metrics.paceMinPerKm(log.distanceKm, log.durationSec)?.let { pace ->
+                        add("${Dates.elapsed((pace * 60.0).roundToLong())} мин/км")
+                    }
+                    log.avgPulse?.let { add("пульс $it") }
+                }
+                if (details.isNotEmpty()) {
+                    Text(
+                        text = details.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (log.note.isNotBlank()) {
+                    Text(
+                        text = log.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "Удалить кардио",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardioDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (distanceKm: Double, durationSec: Int, pulse: Int?, note: String) -> Unit,
+) {
+    var distance by remember { mutableStateOf("") }
+    var minutes by remember { mutableStateOf("") }
+    var seconds by remember { mutableStateOf("") }
+    var pulse by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    val distanceValue = distance.replace(',', '.').toDoubleOrNull()
+    val minutesValue = minutes.toIntOrNull() ?: 0
+    val secondsRaw = seconds.toIntOrNull() ?: 0
+    val secondsValue = secondsRaw.coerceIn(0, 59)
+    val durationSec = minutesValue * 60 + secondsValue
+    val valid = distanceValue != null && distanceValue > 0.0 &&
+        durationSec > 0 && secondsRaw in 0..59
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Добавить кардио") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = distance,
+                    onValueChange = { value ->
+                        distance = value.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
+                    },
+                    label = { Text("Дистанция, км") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = minutes,
+                        onValueChange = { minutes = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text("Минуты") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = seconds,
+                        onValueChange = { seconds = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text("Секунды") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedTextField(
+                    value = pulse,
+                    onValueChange = { pulse = it.filter { ch -> ch.isDigit() }.take(3) },
+                    label = { Text("Пульс (необязательно)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    label = { Text("Заметка") },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    onConfirm(
+                        distanceValue ?: return@TextButton,
+                        durationSec,
+                        pulse.toIntOrNull()?.takeIf { it > 0 },
+                        note.trim(),
+                    )
+                },
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+private fun signedKg(value: Double): String {
+    val sign = when {
+        value > 0.005 -> "+"
+        value < -0.005 -> "−"
+        else -> ""
+    }
+    return "$sign${abs(value).format()} кг"
+}
+
+private fun volumeText(kg: Double): String =
+    if (kg >= 1000.0) "${(kg / 1000.0).format()} т" else "${kg.roundToInt()} кг"
+
+private fun weeksWord(count: Int): String = when {
+    count % 100 in 11..14 -> "недель"
+    count % 10 == 1 -> "неделя"
+    count % 10 in 2..4 -> "недели"
+    else -> "недель"
+}
+
+private fun sessionsWord(count: Int): String = when {
+    count % 100 in 11..14 -> "тренировок"
+    count % 10 == 1 -> "тренировка"
+    count % 10 in 2..4 -> "тренировки"
+    else -> "тренировок"
+}

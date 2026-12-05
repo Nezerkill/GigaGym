@@ -1,0 +1,232 @@
+# GigaGym — карта проекта для агентов
+
+Кратко: офлайн-дневник тренировок для Android. Один пользователь, без аккаунта,
+сервера и рекламы. Всё хранится в Room + приватной папке приложения.
+
+## Стек и сборка
+
+- Kotlin 2.x, Jetpack Compose, Material 3, Navigation Compose.
+- Room (KSP), DataStore-подобные настройки на SharedPreferences + kotlinx.serialization.
+- minSdk 26, targetSdk 36, Java 17.
+- Тесты JVM: JUnit + sqlite-jdbc (миграции) + Robolectric (Room и Android-зависимости).
+- Сборка: `./gradlew testDebugUnitTest assembleDebug` (если wrapper не создан —
+  `gradle testDebugUnitTest assembleDebug`). Android SDK путь — `local.properties`.
+
+## Структура
+
+```
+app/src/main/java/ru/gigagym/app/
+├── MainActivity.kt          вход, тема, GigaGymNav
+├── GigaGymApp.kt            Application + AppContainer (ручной DI)
+├── data/
+│   ├── db/                  Room: AppDatabase, Entities, Daos, Relations,
+│   │                        Migrations/MigrationSql, схемы в app/schemas
+│   ├── repo/                GymRepository (единая точка данных), HistoryMapper,
+│   │                        GoalObservationMapper (источники → ряды критериев)
+│   ├── backup/              BackupManager: JSON-бэкап/импорт и CSV
+│   ├── seed/                ExerciseSeed (50 упражнений), ProgramSeed (программа из ТЗ)
+│   ├── settings/            AppSettings (StateFlow<SettingsState>)
+│   ├── media/               PhotoStore (фото файлами, в БД — пути),
+│   │                        ExerciseMedia (встроенные public-domain фото)
+│   ├── reminder/            AlarmManager-напоминания, каналы, boot-receiver,
+│   │                        RestTimer (состояние отдыха) + RestTimerController
+│   │                        (будильник и уведомление-отсчёт)
+│   ├── health/              HealthConnectExporter (только запись тренировок и веса)
+│   └── model/               Enums: MuscleGroup, Equipment, RirLevel, ThemeMode
+├── domain/                  чистая логика: Schedule, Streak, Metrics, PlateCalculator,
+│                            WeightSuggestionEngine, WorkoutDomain; goals/ —
+│                            GoalProgressCalculator, BodyMeasurementMapper
+├── ui/
+│   ├── navigation/          Routes + GigaGymNav (нижние вкладки, все маршруты)
+│   ├── AppSupport.kt        rememberAppContainer(), appViewModelFactory()
+│   ├── today/               главный экран: день, прогресс, старт
+│   ├── workout/             запись подходов, отдых, замена, пропуск, итог тренировки
+│   ├── schedule/            дни недели, состав и порядок упражнений
+│   ├── library/             база, карточка, выбор, редактор упражнения
+│   ├── history/             календарь, сессии, график упражнения
+│   ├── progress/            рекорды, вес тела, объём, серия, кардио, обхваты, «Цели»
+│   ├── goals/               список, карточка и редактор целей, критерии, ручные тесты
+│   ├── settings/            тема, отдых, напоминания, разгрузка, экспорт/импорт,
+│   │                        Health Connect
+│   ├── widget/              AppWidgetProvider «Сегодня» на RemoteViews
+│   ├── health/              rationale-активность для разрешений Health Connect
+│   ├── onboarding/          первый запуск: дни + стартовая программа
+│   ├── components/          общие Compose-компоненты и графики
+│   └── theme/               светлая/тёмная схемы, типографика
+└── util/Dates.kt            русские даты, длительности, время
+```
+
+## Поток данных
+
+`AppContainer` создаёт `AppDatabase`, `GymRepository`, `AppSettings`,
+`PhotoStore`, `ReminderScheduler`, `BackupManager`, `HealthConnectExporter`.
+Экраны получают контейнер через `rememberAppContainer()` и создают ViewModel
+через `viewModel(factory = appViewModelFactory { ... })`.
+
+`GymRepository` отдаёт `Flow`-источники (`exercises`, `templates`, `sessions`,
+`activeSession`, `bodyWeights`, `cardio`, `measurements`, `goals`,
+`goalsWithCriteria`, `goalTests`) и методы записи. ViewModel комбинирует
+их в `StateFlow<UiState>`, а прогресс целей собирает из тех же Flow через
+`GoalObservationMapper` и `GoalProgressCalculator`. После записи вручную ничего
+не перезагружается — Room эмитит обновление. Любое изменение тренировок/шаблонов/упражнений вызывает
+`onDataChanged` → `WidgetUpdater.request()`, поэтому виджет обновляется без
+фонового сервиса.
+
+## Модель данных (Room, версия 4)
+
+- `exercises` — каталог; `isCustom`, `isTimed`, `isArchived`, `distanceCapable`
+  (переноска может хранить метры), фото-пути, шаг веса, диапазон повторов,
+  отдых, инструкция, вес грифа.
+- `workout_templates` — тренировка и её день недели (`dayOfWeek`, nullable).
+- `template_exercises` — состав шаблона: подходы, диапазон, заметка, порядок.
+- `sessions` — факт тренировки; `finishedAt = null` — активная.
+- `session_exercises` — снимок плана на старте (замена «только сегодня»,
+  `isSkipped` — пропуск только в этой тренировке).
+- `set_logs` — подходы; `isWarmup` не входит в объём и рекорды. Обычные повторы
+  лежат в `reps`, длительность — в `durationSeconds`, расстояние — в
+  `distanceMeters`; единицы не смешиваются. Для старых timed-подходов миграция
+  копирует `reps` в `durationSeconds`, сохраняя прежние `reps`.
+- `body_weights`, `cardio_logs` — метрики. `body_measurements` — журнал обхватов
+  (`CHEST`/`WAIST`/`ARM`, см), уникальный по дате и типу: повторный ввод
+  обновляет значение.
+- `goals` — цель: статус `ACTIVE`/`ACHIEVED`/`DEFERRED`, дата достижения,
+  агрегация `AVERAGE`/`MINIMUM`, напоминания (`remindersEnabled`,
+  `reminderIntervalDays`, `lastReviewedEpochDay`). `goal_criteria` — критерии
+  упражнения/E1RM/веса/обхвата/кардио/ручного теста; `goal_tests` — ручные
+  тесты критерия; `goal_status_history` — переходы статусов.
+- `pain_marks` хранит отметки зон боли по упражнению и дате. Поток и
+  переключение отметок доступны через `GymRepository`; доменная логика
+  повторяющейся зоны находится в `PainTracking`.
+- Миграции обязательны с первой версии: `Migrations.ALL`, SQL в `MigrationSql.kt`,
+  экспортированные схемы в `app/schemas`. Тест: `MigrationTest` (включая v3→v4).
+- JSON-бэкап: схема 5, все сущности + архивные шаблоны, метки боли, цели,
+  критерии, ручные тесты, обхваты, `durationSeconds`/`distanceMeters` и
+  `distanceCapable`; фото передаются в base64 и восстанавливаются в приватную
+  папку. Импорт транзакционный, проверяет схему и порядок FK: сначала чистятся
+  тесты/критерии/цели, затем восстанавливаются упражнения, сессии и подходы,
+  обхваты, цели, критерии и тесты; ссылки на отсутствующие упражнения/цели
+  отбрасываются. Старые payload schema 4 читаются через defaults.
+
+## Ключевая логика
+
+- `Schedule` — день недели, ближайшая тренировка, начало недели, серия.
+- `Streak` — серия недель подряд с хотя бы одной завершённой тренировкой;
+  пустая текущая неделя серию не обнуляет. Тесты в `domain/StreakTest`.
+- `WeightSuggestionEngine` — двойная прогрессия по ТЗ, раздел 7; причины
+  формулируются простым текстом. Тесты в `domain/WeightSuggestionEngineTest`.
+- `Metrics` — Эпли, объём, рекорды, недельный объём, серия, темп. Объём и
+  рекорды игнорируют разминочные и подходы на время.
+- `PlateCalculator` — блины на сторону с учётом грифа.
+- Цели: `GoalObservationMapper` (`data/repo/`) превращает подходы завершённых
+  тренировок, вес тела, обхваты, кардио и ручные тесты в хронологический ряд
+  критерия. `GoalProgressCalculator` (`domain/goals/`) считает `AT_LEAST`,
+  `AT_MOST` и `RANGE`: база — последнее значение на/до старта, внутри диапазона
+  сразу 100%, ручной тест берёт последний пост-стартовый результат, составной
+  `EXERCISE` — минимум отношений одной тренировки, агрегация цели — среднее или
+  минимум. Все 100% автоматически архивируют активную цель; повторный переход
+  идемпотентен и пишет одну строку истории, а возобновление сохраняет прежнюю
+  дату достижения. Тесты: `GoalProgressCalculatorTest`, `GoalObservationMapperTest`,
+  `GoalRepositoryTest`, `GoalIntegrationTest`.
+- Напоминания целей: `GoalReminderScheduler` использует `AlarmManager` и
+  стабильный URI на цель; первый срок — интервал (по умолчанию 14 дней) от
+  максимума старта/последнего просмотра/последней доставки, в 09:00 локального
+  времени. Достигнутая, отложенная цель и цель с выключенным переключателем
+  alarm не получают; уведомление открывает карточку и отмечает просмотр, а
+  `BootReceiver`/импорт восстанавливают расписание. Чистые правила —
+  `GoalReminderSchedule`, тест `GoalReminderScheduleTest`.
+- Разгрузка: `Deload` в `domain/PlateCalculator.kt` (6 недель, 75 %, −1 подход);
+  флаги и snooze хранятся в `SettingsState`.
+- Пропуск упражнения: `WorkoutViewModel.setSkipped` разрешён только без
+  записанных подходов; `plannedSets` и прогресс исключают пропущенные, итог
+  показывает их отдельным блоком. Шаблон и история не меняются.
+- Отдых: `RestTimer` (в `data/reminder/`) — единый источник состояния отдыха
+  (`StateFlow`), живёт в `AppContainer`, тик в application-scope. Ставит
+  AlarmManager-сигнал конца отдыха и ongoing-уведомление с хронометром
+  обратного отсчёта (тихий канал `rest_timer_countdown`); финишное уведомление
+  (канал `rest_timer`) заменяет отсчёт по тому же id. `WorkoutViewModel`
+  подписан на `RestTimer.state/finished`, собственных корутин отдыха нет —
+  «Пропустить» из уведомления и с экрана синхронны. Оставшееся время считается
+  от дедлайна по монотонным часам (`SystemClock.elapsedRealtime`, в тестах часы
+  инжектируются), а не вычитанием за тик: после заморозки процесса тик
+  пересчитывает значение, а `MainActivity.onResume` вызывает `RestTimer.refresh()`,
+  поэтому экран не показывает устаревший отсчёт.
+- Виджет: `GigaGymWidgetProvider` строит снимок из репозитория, выбирает
+  `widget_today` (2×2) или `widget_today_large` по `minHeight/minWidth`, тап
+  открывает `MainActivity` (при активной тренировке — сразу `WORKOUT`).
+  Цвета — theme-атрибуты `?android:attr/...` с темой корня `WidgetTheme`:
+  на Android 12+ динамическая палитра Material You (`values-v31`), на API
+  26–30 — фирменная зелёная (`values`/`values-night`). Кнопка «Начать/
+  Продолжить» (id `widget_button`) стартует сессию через
+  `EXTRA_START_TEMPLATE_ID` → `GigaGymNav(openStartTemplateId)`, состояние —
+  `widgetButton(...)` (покрыто тестом). «Продолжить» идёт через
+  `EXTRA_OPEN_WORKOUT` и не зависит от шаблона; extra стартового шаблона
+  поглощается после обработки. Серия перекрашивается фирменным
+  `@color/widget_accent` (RemoteViews не резолвит `?attr` из кода) — на
+  Android 12+ рядом с динамической палитрой она остаётся бренд-зелёной.
+  В RemoteViews нельзя использовать
+  `android.view.View` — разделители делать `TextView`.
+- Health Connect: `HealthConnectExporter` пишет только завершённые тренировки
+  (`EXERCISE_TYPE_STRENGTH_TRAINING`) и замеры веса, с
+  `Metadata.activelyRecorded(Device.TYPE_PHONE, clientRecordId)` для
+  идемпотентности. Чтения и импорта нет; разрешения — `WRITE_EXERCISE`,
+  `WRITE_WEIGHT`, rationale-активность в manifest.
+
+## Навигация
+
+`Routes`: onboarding, today (вкладка), workout, summary/{sessionId}, history
+(вкладка, `?exerciseId=`), progress (вкладка), goals, goal/{goalId},
+goalEdit/{goalId} (0 — новая), settings (вкладка), schedule, library,
+exercise/{id}, exerciseEdit/{id} (0 — новое).
+
+Нижние вкладки видны только на today/history/progress/settings. Экраны
+возвращают результат через колбэки, навигацию знает только `GigaGymNav`.
+Клик по вкладке: `navigate(target) { popUpTo(start); launchSingleTop }`
+без `saveState/restoreState` — с ними стартовая вкладка маппилась на
+выталкиваемый нетабовый стек (summary/exercise) и `restoreState`
+возвращал пользователя на него вместо вкладки.
+`MainActivity` принимает `EXTRA_OPEN_WORKOUT` от виджета и через
+`GigaGymNav(openWorkout = true)` сразу открывает активную тренировку;
+`EXTRA_OPEN_GOAL_ID` из напоминания открывает карточку цели.
+
+## Соглашения UI
+
+- Русский интерфейс. Единицы: кг для веса, секунды для времени, км/м для
+  расстояния, см для обхватов; повторы, секунды и метры — отдельные величины.
+- Только `MaterialTheme.colorScheme` (светлая/тёмная темы), крупные кнопки
+  (56 dp), минимум мелких нажатий на подход.
+- Общие компоненты: `ScreenTopBar`, `AppCard`, `BigButton`, `QuietButton`,
+  `SectionTitle`, `StatTile`, `EmptyState`, `ExercisePhoto`, `LineChart`,
+  `BarChart`, диалоги в `ui/util/Dialogs.kt`.
+- Иконки — только `material-icons-core` (в зависимостях нет extended).
+
+## Производительность
+
+- Секундные тики тренировки живут в отдельных `StateFlow` (`WorkoutViewModel.elapsedSec`,
+  `RestTimer.state`) — экран подписан на них точечно, общий `WorkoutUiState`
+  не пересоздаёт списки каждую секунду.
+- Фото (`ui/components/Common.kt`) декодируются с `inSampleSize` и кэшируются
+  в `LruCache` (24 МБ); крупные файлы передаются с downsample до 192 px.
+  Поддерживаются пути `asset:exercises/...`.
+- Встроенные фото каталога — `data/media/ExerciseMedia.kt` + 97 WebP в
+  `assets/exercises` (Free Exercise DB, Unlicense/public domain). Своё фото
+  упражнения важнее встроенного; в базу и бэкап асесты не попадают.
+- Переходы `NavHost` — fade 150/100 мс; тяжёлые расчёты (`WorkoutSummary`,
+  фото-операции) уходят в `Dispatchers.Default`/`IO`.
+- Release собирается с R8 (`isMinifyEnabled`/`isShrinkResources`) и подписан
+  локальным debug-keystore (`signingConfigs.localRelease`) — только для
+  локальной установки, не для публикации.
+
+## Проверки
+
+```bash
+./gradlew --no-daemon --no-parallel -Pksp.incremental=false \
+  testDebugUnitTest assembleDebug lintDebug :app:assembleRelease
+```
+
+Покрыто тестами: подсказка веса, день недели/смена недели, серия недель,
+миграции Room (включая v3→v4), калькулятор блинов, метрики, JSON-бэкап
+schema 5 и старый schema 4, пропуск упражнения, прогресс/условия/агрегация
+целей, маппинг источников, правила напоминаний и интеграция Room+repository
+(реактивный прогресс, автоархивация, возобновление, ручные тесты, обхваты и
+кардио). Новую доменную логику добавлять с тестами. `lintDebug` должен
+проходить без ошибок.

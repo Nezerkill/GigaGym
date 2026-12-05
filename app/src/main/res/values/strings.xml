@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GigaGym</string>
+    <string name="widget_description">Тренировка на сегодня, прогресс и серия недель</string>
+</resources>

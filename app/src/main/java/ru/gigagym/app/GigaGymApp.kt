@@ -1,0 +1,63 @@
+package ru.gigagym.app
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import ru.gigagym.app.data.backup.BackupManager
+import ru.gigagym.app.data.db.AppDatabase
+import ru.gigagym.app.data.health.HealthConnectExporter
+import ru.gigagym.app.data.db.Migrations
+import ru.gigagym.app.data.media.PhotoStore
+import ru.gigagym.app.data.reminder.NotificationChannels
+import ru.gigagym.app.data.reminder.ReminderScheduler
+import ru.gigagym.app.data.reminder.GoalReminderScheduler
+import ru.gigagym.app.data.reminder.RestTimer
+import ru.gigagym.app.data.reminder.RestTimerController
+import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.data.settings.AppSettings
+
+class AppContainer(context: Context) {
+
+    val settings = AppSettings(context)
+
+    val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
+        .addMigrations(*Migrations.ALL)
+        .build()
+
+    val repository = GymRepository(database, settings) {
+        ru.gigagym.app.ui.widget.WidgetUpdater.request(context)
+    }
+    val photos = PhotoStore(context)
+    val reminders = ReminderScheduler(context, settings)
+    val goalReminders = GoalReminderScheduler(context, repository)
+    val backup = BackupManager(database, photos) { goalReminders.rescheduleAll() }
+    val health = HealthConnectExporter(context, repository)
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val restTimer = RestTimer(scope, RestTimerController(context, reminders))
+
+    init {
+        scope.launch {
+            repository.ensureCatalogSeeded()
+            if (settings.current.programStartEpochDay == 0L) {
+                settings.update { it.copy(programStartEpochDay = java.time.LocalDate.now().toEpochDay()) }
+            }
+        }
+    }
+}
+
+class GigaGymApp : Application() {
+
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        NotificationChannels.ensure(this)
+    }
+}

@@ -1,0 +1,183 @@
+package ru.gigagym.app.ui.schedule
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import ru.gigagym.app.data.db.entity.ExerciseEntity
+import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
+import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
+import ru.gigagym.app.data.db.relation.TemplateWithExercises
+import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.domain.Schedule
+import java.time.LocalDate
+
+/** Упражнение шаблона вместе с карточкой из базы: имя, единицы, признак времени. */
+@Immutable
+data class ScheduleItemUi(
+    val item: TemplateExerciseEntity,
+    val exercise: ExerciseEntity,
+)
+
+@Immutable
+data class ScheduleUiState(
+    val loading: Boolean = true,
+    val selectedDay: Int = LocalDate.now().dayOfWeek.value,
+    /** Семь ячеек, индекс 0 — понедельник. null — на день нет тренировки. */
+    val dayPlans: List<TemplateWithExercises?> = List(7) { null },
+    /** Тренировки без дня: их можно привязать к выбранному дню. */
+    val unassignedTemplates: List<TemplateWithExercises> = emptyList(),
+    /** Только неархивные упражнения для выбора. */
+    val exercises: List<ExerciseEntity> = emptyList(),
+    val selectedTemplate: TemplateWithExercises? = null,
+    /** Упражнения выбранного шаблона в порядке sortOrder. */
+    val items: List<ScheduleItemUi> = emptyList(),
+) {
+    val hasAnyTemplate: Boolean
+        get() = dayPlans.any { it != null } || unassignedTemplates.isNotEmpty()
+    val dayName: String
+        get() = Schedule.dayName(selectedDay)
+
+    val dayAccusative: String
+        get() = Schedule.dayAccusativeName(selectedDay)
+}
+
+class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
+
+    private val selectedDay = MutableStateFlow(LocalDate.now().dayOfWeek.value)
+
+    val state: StateFlow<ScheduleUiState> = combine(
+        repository.templates,
+        repository.exercises,
+        selectedDay,
+    ) { templates, exercises, day ->
+        val dayPlans = (1..7).map { d -> templates.firstOrNull { it.template.dayOfWeek == d } }
+        val template = dayPlans[day - 1]
+        val exerciseById = exercises.associateBy { it.id }
+        ScheduleUiState(
+            loading = false,
+            selectedDay = day,
+            dayPlans = dayPlans,
+            unassignedTemplates = templates.filter { it.template.dayOfWeek == null },
+            exercises = exercises.filter { !it.isArchived },
+            selectedTemplate = template,
+            items = template?.sortedItems.orEmpty().mapNotNull { item ->
+                exerciseById[item.exerciseId]?.let { ScheduleItemUi(item, it) }
+            },
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleUiState())
+
+    fun selectDay(day: Int) {
+        selectedDay.value = day.coerceIn(1, 7)
+    }
+
+    /** Создаёт пустой шаблон на выбранный день. Один день — один шаблон. */
+    fun createTemplate() {
+        viewModelScope.launch {
+            val day = selectedDay.value
+            val existing = repository.templatesOnce()
+            if (existing.any { it.dayOfWeek == day }) return@launch
+            val usedNames = existing.mapTo(mutableSetOf()) { it.name }
+            var number = existing.size + 1
+            while ("Тренировка $number" in usedNames) number++
+            repository.saveTemplate(
+                WorkoutTemplateEntity(
+                    name = "Тренировка $number",
+                    dayOfWeek = day,
+                    sortOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+                ),
+            )
+        }
+    }
+
+    fun renameTemplate(templateId: Long, name: String) {
+        viewModelScope.launch {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) return@launch
+            val template = repository.templatesOnce().firstOrNull { it.id == templateId } ?: return@launch
+            repository.saveTemplate(template.copy(name = trimmed))
+        }
+    }
+
+    fun addExercise(templateId: Long, exerciseId: Long) {
+        viewModelScope.launch {
+            val exercise = repository.exerciseById(exerciseId) ?: return@launch
+            repository.addExerciseToTemplate(
+                templateId = templateId,
+                exerciseId = exerciseId,
+                sets = 3,
+                repMin = exercise.repMin,
+                repMax = exercise.repMax,
+            )
+        }
+    }
+
+    fun updateItem(item: TemplateExerciseEntity, sets: Int, repMin: Int, repMax: Int) {
+        viewModelScope.launch {
+            val min = repMin.coerceAtLeast(1)
+            val max = repMax.coerceAtLeast(min)
+            repository.updateTemplateItem(
+                item.copy(
+                    sets = sets.coerceAtLeast(1),
+                    repMin = min,
+                    repMax = max,
+                ),
+            )
+        }
+    }
+
+    fun replaceExercise(itemId: Long, exerciseId: Long, note: String) {
+        viewModelScope.launch {
+            repository.replaceTemplateExercise(itemId, exerciseId, note)
+        }
+    }
+
+    fun removeItem(itemId: Long) {
+        viewModelScope.launch {
+            repository.removeTemplateItem(itemId)
+        }
+    }
+
+    /** [fromIndex] и [toIndex] — позиции в отсортированном списке текущего шаблона. */
+    fun moveItem(templateId: Long, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            repository.moveTemplateItem(templateId, fromIndex, toIndex)
+        }
+    }
+
+    fun detachFromDay(templateId: Long) {
+        viewModelScope.launch {
+            repository.setTemplateDay(templateId, null)
+        }
+    }
+
+    /** Переносит шаблон на [day], освобождая прежний шаблон этого дня. */
+    fun moveToDay(templateId: Long, day: Int) {
+        viewModelScope.launch {
+            val target = day.coerceIn(1, 7)
+            repository.templatesOnce()
+                .firstOrNull { it.id != templateId && it.dayOfWeek == target }
+                ?.let { repository.setTemplateDay(it.id, null) }
+            repository.setTemplateDay(templateId, target)
+            selectedDay.value = target
+        }
+    }
+
+    fun attachToSelectedDay(templateId: Long) {
+        moveToDay(templateId, selectedDay.value)
+    }
+
+    fun deleteTemplate(templateId: Long) {
+        viewModelScope.launch {
+            repository.deleteTemplate(templateId)
+        }
+    }
+}

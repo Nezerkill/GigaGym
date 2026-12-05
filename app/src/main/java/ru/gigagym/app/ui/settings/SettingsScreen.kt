@@ -1,0 +1,554 @@
+package ru.gigagym.app.ui.settings
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.data.health.HealthAvailability
+import ru.gigagym.app.data.model.ThemeMode
+import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.format
+import ru.gigagym.app.ui.components.AppCard
+import ru.gigagym.app.ui.components.BigButton
+import ru.gigagym.app.ui.components.QuietButton
+import ru.gigagym.app.ui.components.ScreenTopBar
+import ru.gigagym.app.ui.components.SectionTitle
+import ru.gigagym.app.ui.util.numberInputDialog
+import ru.gigagym.app.util.Dates
+import java.time.LocalDate
+
+@Composable
+fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val health by viewModel.healthState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+
+    var editRest by remember { mutableStateOf(false) }
+    var editStep by remember { mutableStateOf(false) }
+    var editWeeks by remember { mutableStateOf(false) }
+    var editTime by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { snackbar.showSnackbar(it) }
+    }
+
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.setRemindersEnabled(true)
+        } else {
+            viewModel.notify("Без разрешения уведомления не придут")
+        }
+    }
+
+    val exportJson = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(viewModel::exportJson) }
+
+    val exportCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri -> uri?.let(viewModel::exportCsv) }
+
+    val importJson = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::importJson) }
+
+    val healthPermissions = rememberLauncherForActivityResult(
+        PermissionController.createRequestPermissionResultContract(),
+    ) { granted -> viewModel.onHealthPermissionsResult(granted) }
+
+    fun toggleReminders(checked: Boolean) {
+        val needsPermission = Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        if (checked && needsPermission) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.setRemindersEnabled(checked)
+        }
+    }
+
+    Scaffold(
+        topBar = { ScreenTopBar(title = "Настройки", onBack = onBack) },
+        snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { SectionTitle("Оформление") }
+            item {
+                AppCard {
+                    Text("Тема", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = state.themeMode == mode,
+                                onClick = { viewModel.setTheme(mode) },
+                                label = { Text(mode.label) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { SectionTitle("Тренировка") }
+            item {
+                AppCard {
+                    SwitchRow(
+                        title = "Не гасить экран",
+                        subtitle = "Пока идёт тренировка",
+                        checked = state.keepScreenOn,
+                        onCheckedChange = viewModel::setKeepScreenOn,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    ValueRow(
+                        title = "Отдых для новых упражнений",
+                        value = "${state.defaultRestSeconds} с",
+                        onClick = { editRest = true },
+                    )
+                    ValueRow(
+                        title = "Шаг веса для новых упражнений",
+                        value = "${state.defaultStepKg.format()} кг",
+                        onClick = { editStep = true },
+                    )
+                    Text(
+                        "У существующих упражнений отдых и шаг задаются в карточке. Шаг применяется в подсказке веса.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item { SectionTitle("Напоминания") }
+            item {
+                AppCard {
+                    SwitchRow(
+                        title = "Напоминать о тренировке",
+                        subtitle = "В выбранные дни и время",
+                        checked = state.remindersEnabled,
+                        onCheckedChange = { toggleReminders(it) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        (1..7).forEach { day ->
+                            FilterChip(
+                                selected = day in state.reminderDays,
+                                onClick = { viewModel.toggleReminderDay(day) },
+                                label = { Text(Schedule.dayShortName(day)) },
+                            )
+                        }
+                    }
+                    ValueRow(
+                        title = "Время напоминания",
+                        value = Dates.clock(state.reminderHour, state.reminderMinute),
+                        onClick = { editTime = true },
+                    )
+                    val paused = state.remindersPausedUntilEpochDay >= LocalDate.now().toEpochDay()
+                    if (paused) {
+                        Text(
+                            "Пауза до ${Dates.shortWithYear(LocalDate.ofEpochDay(state.remindersPausedUntilEpochDay))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (paused) {
+                        QuietButton(
+                            text = "Возобновить напоминания",
+                            onClick = viewModel::resumeReminders,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        QuietButton(
+                            text = "Пауза на 2 недели",
+                            onClick = { viewModel.pauseReminders(14) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            item { SectionTitle("Разгрузка") }
+            item {
+                AppCard {
+                    SwitchRow(
+                        title = "Предлагать разгрузку",
+                        subtitle = "Веса 70–80 % и на подход меньше",
+                        checked = state.deloadEnabled,
+                        onCheckedChange = viewModel::setDeloadEnabled,
+                    )
+                    ValueRow(
+                        title = "Каждые",
+                        value = "${state.deloadWeeks} недель",
+                        onClick = { editWeeks = true },
+                    )
+                    if (!state.deloadEnabled) {
+                        Text(
+                            "Разгрузка отключена: приложение не будет предлагать облегчённые недели.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item { SectionTitle("Данные") }
+            item {
+                AppCard {
+                    Text(
+                        "JSON — полный бэкап: упражнения и фото, расписание, история, вес тела и кардио. " +
+                            "CSV — только история подходов для таблиц.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    BigButton(
+                        text = "Экспорт JSON",
+                        onClick = { exportJson.launch(viewModel.jsonFileName()) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    QuietButton(
+                        text = "Экспорт CSV",
+                        onClick = { exportCsv.launch(viewModel.csvFileName()) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    QuietButton(
+                        text = "Импорт JSON",
+                        onClick = {
+                            importJson.launch(
+                                arrayOf("application/json", "text/plain", "application/octet-stream"),
+                            )
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (busy) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Работаю с файлом…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Импорт заменяет всё содержимое базы. Сначала сделай экспорт, если не уверен.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            item { SectionTitle("Health Connect") }
+            item {
+                AppCard {
+                    Text(
+                        "Экспорт тренировок и веса",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    when {
+                        health.checking -> Text(
+                            "Проверяю доступность…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        health.availability == HealthAvailability.AVAILABLE -> {
+                            Text(
+                                "Health Connect доступен. GigaGym только записывает данные " +
+                                    "и ничего не читает.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            BigButton(
+                                text = when {
+                                    health.exporting -> "Выгружаю…"
+                                    health.granted -> "Выгрузить в Health Connect"
+                                    else -> "Разрешить и выгрузить"
+                                },
+                                onClick = {
+                                    if (health.granted) {
+                                        viewModel.exportHealth()
+                                    } else {
+                                        healthPermissions.launch(viewModel.healthPermissions)
+                                    }
+                                },
+                                enabled = !health.exporting,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            health.result?.let { result ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    result,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Выгружаются только завершённые тренировки и замеры веса. " +
+                                    "Повторная выгрузка обновляет те же записи.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        health.availability == HealthAvailability.UPDATE_REQUIRED -> Text(
+                            "Health Connect установлен, но его нужно обновить. " +
+                                "Обнови приложение Health Connect и вернись сюда.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        health.availability == HealthAvailability.NOT_INSTALLED -> {
+                            Text(
+                                "Health Connect не установлен. Без него экспорт недоступен, " +
+                                    "остальные функции работают как обычно.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            QuietButton(
+                                text = "Открыть Play Маркет",
+                                onClick = { openHealthConnectStore(context, viewModel) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        else -> Text(
+                            "На этом устройстве Health Connect недоступен. " +
+                                "Остальные функции работают как обычно.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item { SectionTitle("О приложении") }
+            item {
+                AppCard {
+                    Text("GigaGym 1.0", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Офлайн-дневник тренировок. Данные не уходят в сеть. Фото — свои, " +
+                            "иллюстрации и тексты — материалы проекта.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Единицы: килограммы, секунды, километры.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    if (editRest) {
+        numberInputDialog(
+            title = "Отдых по умолчанию",
+            initial = state.defaultRestSeconds.toDouble(),
+            unit = "секунд",
+            allowDecimal = false,
+            onDismiss = { editRest = false },
+            onConfirm = {
+                editRest = false
+                viewModel.setDefaultRest(it.toInt())
+            },
+        )
+    }
+    if (editStep) {
+        numberInputDialog(
+            title = "Шаг веса",
+            initial = state.defaultStepKg,
+            unit = "кг",
+            onDismiss = { editStep = false },
+            onConfirm = {
+                editStep = false
+                viewModel.setDefaultStep(it)
+            },
+        )
+    }
+    if (editWeeks) {
+        numberInputDialog(
+            title = "Разгрузка каждые",
+            initial = state.deloadWeeks.toDouble(),
+            unit = "недель",
+            allowDecimal = false,
+            onDismiss = { editWeeks = false },
+            onConfirm = {
+                editWeeks = false
+                viewModel.setDeloadWeeks(it.toInt())
+            },
+        )
+    }
+    if (editTime) {
+        ReminderTimeDialog(
+            hour = state.reminderHour,
+            minute = state.reminderMinute,
+            onDismiss = { editTime = false },
+            onConfirm = { hour, minute ->
+                editTime = false
+                viewModel.setReminderTime(hour, minute)
+            },
+        )
+    }
+}
+
+private fun openHealthConnectStore(context: Context, viewModel: SettingsViewModel) {
+    val packageId = "com.google.android.apps.healthdata"
+    val opened = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageId")))
+    }.isSuccess || runCatching {
+        context.startActivity(
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=$packageId"),
+            ),
+        )
+    }.isSuccess
+    if (!opened) viewModel.notify("Не удалось открыть Play Маркет")
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun ValueRow(title: String, value: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReminderTimeDialog(
+    hour: Int,
+    minute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val picker = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Время напоминания") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                TimePicker(state = picker)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(picker.hour, picker.minute) }) { Text("Готово") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}

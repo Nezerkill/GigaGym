@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API 26–30: фирменная палитра в системных атрибутах, чтобы layout виджета
+     мог ссылаться на ?android:attr как на Android 12+. -->
+<resources>
+    <style name="WidgetTheme" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:colorPrimary">@color/widget_accent</item>
+        <item name="android:colorPrimaryDark">@color/widget_track</item>
+        <item name="android:colorBackground">@color/widget_background</item>
+        <item name="android:colorForeground">@color/widget_divider</item>
+        <item name="android:textColorPrimary">@color/widget_text</item>
+        <item name="android:textColorSecondary">@color/widget_muted</item>
+        <item name="android:textColorPrimaryInverse">@color/widget_background</item>
+    </style>
+</resources>

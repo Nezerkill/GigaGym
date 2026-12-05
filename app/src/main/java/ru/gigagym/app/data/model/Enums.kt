@@ -1,0 +1,46 @@
+package ru.gigagym.app.data.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Группы мышц в том же порядке и с теми же названиями, что в базе упражнений.
+ */
+enum class MuscleGroup(val label: String) {
+    LEGS("Ноги и ягодицы"),
+    CALVES("Икры"),
+    CHEST("Грудь"),
+    BACK("Спина"),
+    SHOULDERS("Плечи"),
+    ARMS("Руки"),
+    CORE("Кор и переноски"),
+}
+
+enum class Equipment(val label: String) {
+    BARBELL("Штанга"),
+    DUMBBELL("Гантели"),
+    MACHINE("Тренажёр"),
+    CABLE("Блок"),
+    BODYWEIGHT("Свой вес"),
+    OTHER("Другое"),
+}
+
+/**
+ * Запас повторов в подходе. Число — сколько повторов осталось «в баке»,
+ * нужно только для правил подсказки веса.
+ */
+enum class RirLevel(val label: String, val shortLabel: String) {
+    WITH_RESERVE("С запасом", "запас"),
+    CLOSE("Впритык", "впритык"),
+    FAILURE("До отказа", "отказ"),
+}
+
+@Serializable
+enum class ThemeMode(val label: String) {
+    SYSTEM("Как в системе"),
+    LIGHT("Светлая"),
+    DARK("Тёмная"),
+}
+
+enum class WeightUnit(val label: String, val suffix: String) {
+    KG("Килограммы", "кг"),
+}

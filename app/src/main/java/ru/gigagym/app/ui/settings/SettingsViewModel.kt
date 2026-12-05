@@ -1,0 +1,233 @@
+package ru.gigagym.app.ui.settings
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.gigagym.app.data.backup.BackupManager
+import ru.gigagym.app.data.health.HealthAvailability
+import ru.gigagym.app.data.health.HealthConnectExporter
+import ru.gigagym.app.data.model.ThemeMode
+import ru.gigagym.app.data.reminder.ReminderScheduler
+import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.data.settings.AppSettings
+import ru.gigagym.app.data.settings.SettingsState
+import java.time.LocalDate
+
+data class HealthUiState(
+    val availability: HealthAvailability = HealthAvailability.UNSUPPORTED,
+    val granted: Boolean = false,
+    val checking: Boolean = true,
+    val exporting: Boolean = false,
+    val result: String? = null,
+)
+
+class SettingsViewModel(
+    private val repository: GymRepository,
+    private val settings: AppSettings,
+    private val reminders: ReminderScheduler,
+    private val backup: BackupManager,
+    private val health: HealthConnectExporter,
+    private val context: Context,
+) : ViewModel() {
+
+    val state: StateFlow<SettingsState> = settings.state
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _health = MutableStateFlow(HealthUiState())
+    val healthState: StateFlow<HealthUiState> = _health.asStateFlow()
+
+    val healthPermissions: Set<String> get() = health.permissions
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    init {
+        refreshHealth()
+    }
+
+    fun notify(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    // ------------------------------------------------------------ оформление
+
+    fun setTheme(mode: ThemeMode) = settings.update { it.copy(themeMode = mode) }
+
+    fun setKeepScreenOn(value: Boolean) = settings.update { it.copy(keepScreenOn = value) }
+
+    // ------------------------------------------------------------ тренировка
+
+    fun setDefaultRest(seconds: Int) =
+        settings.update { it.copy(defaultRestSeconds = seconds.coerceIn(10, 900)) }
+
+    fun setDefaultStep(kg: Double) =
+        settings.update { it.copy(defaultStepKg = kg.coerceIn(0.25, 50.0)) }
+
+    fun setDeloadEnabled(value: Boolean) =
+        settings.update { it.copy(deloadEnabled = value) }
+
+    fun setDeloadWeeks(weeks: Int) =
+        settings.update { it.copy(deloadWeeks = weeks.coerceIn(4, 12)) }
+
+    // ----------------------------------------------------------- напоминания
+
+    fun setRemindersEnabled(value: Boolean) {
+        settings.update { it.copy(remindersEnabled = value) }
+        if (value) reminders.reschedule() else reminders.cancelTraining()
+    }
+
+    fun toggleReminderDay(day: Int) {
+        settings.update {
+            val next = if (day in it.reminderDays) it.reminderDays - day else it.reminderDays + day
+            it.copy(reminderDays = next)
+        }
+        reminders.reschedule()
+    }
+
+    fun setReminderTime(hour: Int, minute: Int) {
+        settings.update {
+            it.copy(
+                reminderHour = hour.coerceIn(0, 23),
+                reminderMinute = minute.coerceIn(0, 59),
+            )
+        }
+        reminders.reschedule()
+    }
+
+    fun pauseReminders(days: Int) {
+        reminders.pauseUntil(LocalDate.now().plusDays(days.toLong()))
+        _messages.tryEmit("Напоминания на паузе $days дней")
+    }
+
+    fun resumeReminders() {
+        reminders.pauseUntil(null)
+        reminders.reschedule()
+        _messages.tryEmit("Напоминания снова включены")
+    }
+
+    // ---------------------------------------------------------- Health Connect
+
+    fun refreshHealth() {
+        viewModelScope.launch {
+            _health.update { it.copy(checking = true) }
+            val (availability, granted) = withContext(Dispatchers.IO) {
+                val status = health.availability()
+                val permissions = if (status == HealthAvailability.AVAILABLE) {
+                    runCatching { health.grantedPermissions() }.getOrDefault(emptySet())
+                } else {
+                    emptySet()
+                }
+                status to permissions
+            }
+            _health.update {
+                it.copy(
+                    availability = availability,
+                    granted = health.permissions.all { permission -> permission in granted },
+                    checking = false,
+                )
+            }
+        }
+    }
+
+    fun onHealthPermissionsResult(granted: Set<String>) {
+        val allGranted = health.permissions.all { it in granted }
+        _health.update { it.copy(granted = allGranted) }
+        if (allGranted) {
+            exportHealth()
+        } else {
+            _messages.tryEmit("Без разрешения Health Connect экспорт не начнётся")
+        }
+    }
+
+    fun exportHealth() {
+        viewModelScope.launch {
+            _health.update { it.copy(exporting = true) }
+            val outcome = withContext(Dispatchers.IO) { runCatching { health.export() } }
+            outcome
+                .onSuccess { result ->
+                    val text = "Выгружено: тренировок ${result.sessions}, замеров веса ${result.weights}"
+                    _health.update { it.copy(exporting = false, granted = true, result = text) }
+                    _messages.emit(text)
+                }
+                .onFailure { error ->
+                    _health.update { it.copy(exporting = false) }
+                    _messages.emit(
+                        "Health Connect: ${error.message ?: "не удалось выгрузить"}",
+                    )
+                }
+        }
+    }
+
+    // ---------------------------------------------------------------- данные
+
+    fun jsonFileName(): String = backup.defaultFileName("backup") + ".json"
+
+    fun csvFileName(): String = backup.defaultFileName("history") + ".csv"
+
+    fun exportJson(uri: Uri) = viewModelScope.launch {
+        _busy.value = true
+        runCatching {
+            write(uri, backup.exportJson())
+        }.onSuccess {
+            _messages.emit("JSON-бэкап сохранён")
+        }.onFailure {
+            _messages.emit("Не удалось сохранить бэкап: ${it.message}")
+        }
+        _busy.value = false
+    }
+
+    fun exportCsv(uri: Uri) = viewModelScope.launch {
+        _busy.value = true
+        runCatching {
+            write(uri, backup.exportCsv())
+        }.onSuccess {
+            _messages.emit("CSV с подходами сохранён")
+        }.onFailure {
+            _messages.emit("Не удалось сохранить CSV: ${it.message}")
+        }
+        _busy.value = false
+    }
+
+    fun importJson(uri: Uri) = viewModelScope.launch {
+        _busy.value = true
+        runCatching {
+            val text = read(uri) ?: error("Не удалось прочитать файл")
+            backup.importJson(text)
+        }.onSuccess { result ->
+            if (result.success) {
+                repository.ensureCatalogSeeded()
+                reminders.reschedule()
+                _messages.emit(
+                    "Импорт готов: упражнений ${result.exercises}, тренировок ${result.sessions}, подходов ${result.sets}",
+                )
+            } else {
+                _messages.emit(result.error ?: "Файл не подошёл")
+            }
+        }.onFailure {
+            _messages.emit("Ошибка импорта: ${it.message}")
+        }
+        _busy.value = false
+    }
+
+    private fun write(uri: Uri, text: String) {
+        context.contentResolver.openOutputStream(uri)?.use { output ->
+            output.write(text.toByteArray(Charsets.UTF_8))
+        } ?: error("Файл недоступен для записи")
+    }
+
+    private fun read(uri: Uri): String? =
+        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+}

@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+
+# Kotlin
+.kotlin/
+
+# Локальные пути к SDK — у каждого машины свои
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+
+# Снимки исходников «до задачи»: теперь историю хранит git
+.superpowers/

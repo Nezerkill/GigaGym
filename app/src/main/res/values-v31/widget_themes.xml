@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: DayNight получает динамическую палитру Material You от обоев,
+     атрибуты ?android:attr/colorPrimary и т.д. резолвятся системной темой. -->
+<resources>
+    <style name="WidgetTheme" parent="@android:style/Theme.DeviceDefault.DayNight" />
+</resources>

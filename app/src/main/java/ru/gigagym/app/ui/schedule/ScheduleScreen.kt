@@ -1,0 +1,681 @@
+package ru.gigagym.app.ui.schedule
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
+import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
+import ru.gigagym.app.data.db.relation.TemplateWithExercises
+import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.ui.components.AppCard
+import ru.gigagym.app.ui.components.BigButton
+import ru.gigagym.app.ui.components.EmptyState
+import ru.gigagym.app.ui.components.QuietButton
+import ru.gigagym.app.ui.components.ScreenTopBar
+import ru.gigagym.app.ui.components.SectionTitle
+import ru.gigagym.app.ui.components.TextAction
+import ru.gigagym.app.ui.library.ExercisePickerSheet
+import ru.gigagym.app.ui.util.ConfirmDialog
+import ru.gigagym.app.ui.util.numberInputDialog
+
+@Composable
+fun ScheduleScreen(
+    viewModel: ScheduleViewModel,
+    onBack: () -> Unit,
+    onCreateExercise: () -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+
+    var renameTarget by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
+    var moveTarget by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
+    var moveConflict by remember { mutableStateOf<MoveConflict?>(null) }
+    var paramEdit by remember { mutableStateOf<ParamEdit?>(null) }
+    var deleteItemTarget by remember { mutableStateOf<ScheduleItemUi?>(null) }
+    var deleteTemplateTarget by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
+    var picker by remember { mutableStateOf<PickerState?>(null) }
+
+    Scaffold(
+        topBar = { ScreenTopBar(title = "Расписание", onBack = onBack) },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                WeekDayPicker(
+                    selectedDay = state.selectedDay,
+                    dayPlans = state.dayPlans,
+                    onSelect = viewModel::selectDay,
+                )
+            }
+
+            if (state.loading) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else {
+                val template = state.selectedTemplate
+                if (template == null) {
+                    item {
+                        NoTemplateCard(
+                            dayName = state.dayAccusative,
+                            firstTemplate = !state.hasAnyTemplate,
+                            onCreate = viewModel::createTemplate,
+                        )
+                    }
+                    if (state.unassignedTemplates.isNotEmpty()) {
+                        item { SectionTitle("Свободные тренировки") }
+                        items(state.unassignedTemplates, key = { "free-${it.template.id}" }) { free ->
+                            UnassignedTemplateRow(free) {
+                                viewModel.attachToSelectedDay(free.template.id)
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        TemplateCard(
+                            template = template.template,
+                            dayName = state.dayName,
+                            itemCount = state.items.size,
+                            onRename = { renameTarget = template.template },
+                            onMove = { moveTarget = template.template },
+                            onDetach = { viewModel.detachFromDay(template.template.id) },
+                            onDelete = { deleteTemplateTarget = template.template },
+                        )
+                    }
+
+                    item { SectionTitle("Упражнения") }
+
+                    if (state.items.isEmpty()) {
+                        item {
+                            EmptyState(
+                                title = "В тренировке пусто",
+                                text = "Добавь упражнения из базы — они появятся в плане этого дня.",
+                            )
+                        }
+                    } else {
+                        itemsIndexed(state.items, key = { _, ui -> ui.item.id }) { index, ui ->
+                            TemplateItemRow(
+                                position = index,
+                                total = state.items.size,
+                                ui = ui,
+                                onMoveUp = { viewModel.moveItem(template.template.id, index, index - 1) },
+                                onMoveDown = { viewModel.moveItem(template.template.id, index, index + 1) },
+                                onEdit = {
+                                    paramEdit = ParamEdit(
+                                        item = ui.item,
+                                        exerciseName = ui.exercise.name,
+                                        stage = 0,
+                                        sets = ui.item.sets,
+                                        repMin = ui.item.repMin,
+                                        repMax = ui.item.repMax,
+                                    )
+                                },
+                                onReplace = {
+                                    picker = PickerState.Replace(ui.item.id, ui.item.note)
+                                },
+                                onDelete = { deleteItemTarget = ui },
+                            )
+                        }
+                    }
+
+                    item {
+                        BigButton(
+                            text = "Добавить упражнение",
+                            onClick = { picker = PickerState.Add(template.template.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                            tonal = true,
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    renameTarget?.let { template ->
+        RenameTemplateDialog(
+            initialName = template.name,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                renameTarget = null
+                viewModel.renameTemplate(template.id, name)
+            },
+        )
+    }
+
+    moveTarget?.let { template ->
+        MoveDayDialog(
+            currentDay = template.dayOfWeek,
+            dayPlans = state.dayPlans,
+            onDismiss = { moveTarget = null },
+            onPick = { day ->
+                moveTarget = null
+                val occupant = state.dayPlans.getOrNull(day - 1)
+                if (occupant != null) {
+                    moveConflict = MoveConflict(
+                        templateId = template.id,
+                        templateName = template.name,
+                        day = day,
+                        occupantName = occupant.template.name,
+                    )
+                } else {
+                    viewModel.moveToDay(template.id, day)
+                }
+            },
+        )
+    }
+
+    moveConflict?.let { conflict ->
+        ConfirmDialog(
+            title = "День уже занят",
+            text = "На этот день стоит «${conflict.occupantName}». Она останется без дня, " +
+                "а «${conflict.templateName}» переедет сюда.",
+            confirmText = "Перенести",
+            onConfirm = {
+                viewModel.moveToDay(conflict.templateId, conflict.day)
+                moveConflict = null
+            },
+            onDismiss = { moveConflict = null },
+        )
+    }
+
+    paramEdit?.let { edit ->
+        when (edit.stage) {
+            0 -> numberInputDialog(
+                title = "Подходы · ${edit.exerciseName}",
+                initial = edit.sets.toDouble(),
+                unit = "подходов",
+                allowDecimal = false,
+                onDismiss = { paramEdit = null },
+                onConfirm = { value ->
+                    paramEdit = edit.copy(stage = 1, sets = value.toInt().coerceAtLeast(1))
+                },
+            )
+
+            1 -> numberInputDialog(
+                title = "Повторы от · ${edit.exerciseName}",
+                initial = edit.repMin.toDouble(),
+                unit = "минимум повторов",
+                allowDecimal = false,
+                onDismiss = { paramEdit = null },
+                onConfirm = { value ->
+                    paramEdit = edit.copy(stage = 2, repMin = value.toInt().coerceAtLeast(1))
+                },
+            )
+
+            else -> numberInputDialog(
+                title = "Повторы до · ${edit.exerciseName}",
+                initial = edit.repMax.toDouble(),
+                unit = "максимум повторов",
+                allowDecimal = false,
+                onDismiss = { paramEdit = null },
+                onConfirm = { value ->
+                    viewModel.updateItem(
+                        item = edit.item,
+                        sets = edit.sets,
+                        repMin = edit.repMin,
+                        repMax = value.toInt(),
+                    )
+                    paramEdit = null
+                },
+            )
+        }
+    }
+
+    deleteItemTarget?.let { ui ->
+        ConfirmDialog(
+            title = "Удалить упражнение?",
+            text = "«${ui.exercise.name}» исчезнет из этой тренировки. Прошлые записи останутся.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.removeItem(ui.item.id)
+                deleteItemTarget = null
+            },
+            onDismiss = { deleteItemTarget = null },
+        )
+    }
+
+    deleteTemplateTarget?.let { template ->
+        ConfirmDialog(
+            title = "Удалить тренировку?",
+            text = "«${template.name}» и её упражнения будут удалены. История тренировок останется.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteTemplate(template.id)
+                deleteTemplateTarget = null
+            },
+            onDismiss = { deleteTemplateTarget = null },
+        )
+    }
+
+    picker?.let { target ->
+        ExercisePickerSheet(
+            exercises = state.exercises,
+            title = when (target) {
+                is PickerState.Add -> "Добавить упражнение"
+                is PickerState.Replace -> "Заменить упражнение"
+            },
+            onDismiss = { picker = null },
+            onPick = { exercise ->
+                when (target) {
+                    is PickerState.Add -> viewModel.addExercise(target.templateId, exercise.id)
+                    is PickerState.Replace -> viewModel.replaceExercise(
+                        itemId = target.itemId,
+                        exerciseId = exercise.id,
+                        note = target.note,
+                    )
+                }
+                picker = null
+            },
+            onCreateCustom = {
+                picker = null
+                onCreateExercise()
+            },
+        )
+    }
+}
+
+@Composable
+private fun WeekDayPicker(
+    selectedDay: Int,
+    dayPlans: List<TemplateWithExercises?>,
+    onSelect: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        (1..7).forEach { day ->
+            val hasPlan = dayPlans.getOrNull(day - 1) != null
+            val isSelected = day == selectedDay
+            Surface(
+                onClick = { onSelect(day) },
+                shape = RoundedCornerShape(12.dp),
+                color = when {
+                    isSelected -> MaterialTheme.colorScheme.primary
+                    hasPlan -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = Schedule.dayShortName(day),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.onPrimary
+                                hasPlan -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (hasPlan) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .background(
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        shape = RoundedCornerShape(2.dp),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoTemplateCard(
+    dayName: String,
+    firstTemplate: Boolean,
+    onCreate: () -> Unit,
+) {
+    AppCard {
+        Text("Тренировка не задана", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (firstTemplate) {
+                "Пока в расписании нет тренировок. Создай первую на $dayName и добавь упражнения."
+            } else {
+                "На $dayName нет плана. Создай тренировку и добавь упражнения."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        BigButton(
+            text = "Создать тренировку",
+            onClick = onCreate,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+        }
+    }
+}
+
+@Composable
+private fun UnassignedTemplateRow(
+    template: TemplateWithExercises,
+    onAttach: () -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = template.template.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${exerciseCountText(template.sortedItems.size)} · без дня",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextAction("Привязать", onAttach)
+        }
+    }
+}
+
+@Composable
+private fun TemplateCard(
+    template: WorkoutTemplateEntity,
+    dayName: String,
+    itemCount: Int,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDetach: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = template.name,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "$dayName · ${exerciseCountText(itemCount)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onRename, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Переименовать тренировку",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        QuietButton(
+            text = "Перенести на другой день",
+            onClick = onMove,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextAction("Отвязать от дня", onDetach)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onDelete) {
+                Text("Удалить", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplateItemRow(
+    position: Int,
+    total: Int,
+    ui: ScheduleItemUi,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onEdit: () -> Unit,
+    onReplace: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${position + 1}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(24.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = ui.exercise.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val repUnit = if (ui.exercise.isTimed) "с" else "повт."
+                Text(
+                    text = "${setsText(ui.item.sets)} · ${ui.item.repMin}–${ui.item.repMax} $repUnit",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onMoveUp,
+                enabled = position > 0,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowUp,
+                    contentDescription = "Выше",
+                )
+            }
+            IconButton(
+                onClick = onMoveDown,
+                enabled = position < total - 1,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Ниже",
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextAction("Параметры", onEdit)
+            TextAction("Заменить", onReplace)
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "Удалить упражнение",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameTemplateDialog(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Название тренировки") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                label = { Text("Название") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+@Composable
+private fun MoveDayDialog(
+    currentDay: Int?,
+    dayPlans: List<TemplateWithExercises?>,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Перенести на другой день") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                (1..7).filter { it != currentDay }.forEach { day ->
+                    val occupant = dayPlans.getOrNull(day - 1)
+                    TextButton(
+                        onClick = { onPick(day) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = Schedule.dayName(day).capitalized(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = occupant?.template?.name ?: "свободно",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+/** Диалог правит три числа по очереди: подходы, минимум и максимум повторов. */
+private data class ParamEdit(
+    val item: TemplateExerciseEntity,
+    val exerciseName: String,
+    val stage: Int,
+    val sets: Int,
+    val repMin: Int,
+    val repMax: Int,
+)
+
+private data class MoveConflict(
+    val templateId: Long,
+    val templateName: String,
+    val day: Int,
+    val occupantName: String,
+)
+
+private sealed interface PickerState {
+    data class Add(val templateId: Long) : PickerState
+    data class Replace(val itemId: Long, val note: String) : PickerState
+}
+
+private fun String.capitalized(): String = replaceFirstChar { it.uppercaseChar() }
+
+private fun setsText(count: Int): String = when {
+    count % 10 == 1 && count % 100 != 11 -> "$count подход"
+    count % 10 in 2..4 && count % 100 !in 12..14 -> "$count подхода"
+    else -> "$count подходов"
+}
+
+private fun exerciseCountText(count: Int): String = when {
+    count == 0 -> "нет упражнений"
+    count % 10 == 1 && count % 100 != 11 -> "$count упражнение"
+    count % 10 in 2..4 && count % 100 !in 12..14 -> "$count упражнения"
+    else -> "$count упражнений"
+}

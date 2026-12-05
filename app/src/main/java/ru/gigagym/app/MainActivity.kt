@@ -1,0 +1,98 @@
+package ru.gigagym.app
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import ru.gigagym.app.ui.navigation.GigaGymNav
+import ru.gigagym.app.ui.theme.GigaGymTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val openWorkout = mutableStateOf(false)
+    private val openStartTemplateId = mutableStateOf<Long?>(null)
+    private val openGoalId = mutableStateOf<Long?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        openWorkout.value = intent?.getBooleanExtra(EXTRA_OPEN_WORKOUT, false) == true
+        openStartTemplateId.value = takeStartTemplate(intent)
+        openGoalId.value = takeGoalId(intent)
+        val container = (application as GigaGymApp).container
+        // Подписываемся только на тему: иначе любое изменение настроек
+        // (напоминания, разгрузка) рекомпозировало всё дерево приложения.
+        // Операторы flow строим вне композиции — иначе они пересоздаются на каждой рекомпозиции.
+        val themeModeFlow = container.settings.state
+            .map { it.themeMode }
+            .distinctUntilChanged()
+        setContent {
+            val themeMode by themeModeFlow
+                .collectAsStateWithLifecycle(initialValue = container.settings.current.themeMode)
+            GigaGymTheme(mode = themeMode) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    GigaGymNav(
+                        container = container,
+                        openWorkout = openWorkout.value,
+                        openStartTemplateId = openStartTemplateId.value,
+                        openGoalId = openGoalId.value,
+                        onStartTemplateConsumed = { openStartTemplateId.value = null },
+                        onOpenGoalConsumed = { openGoalId.value = null },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Пока приложение было в фоне, процесс могли заморозить. Пересчитываем
+        // отдых от монотонных часов сразу, не дожидаясь первого тика.
+        (application as GigaGymApp).container.restTimer.refresh()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openWorkout.value = intent.getBooleanExtra(EXTRA_OPEN_WORKOUT, false)
+        openStartTemplateId.value = takeStartTemplate(intent)
+        openGoalId.value = takeGoalId(intent)
+    }
+
+    /**
+     * Читает extra виджета и сразу удаляет его из интента: иначе при
+     * пересоздании активити (process death, смена density/locale) сессия
+     * создавалась бы заново без ведома пользователя.
+     */
+    private fun takeStartTemplate(intent: Intent?): Long? {
+        val id = intent?.getLongExtra(EXTRA_START_TEMPLATE_ID, -1L)?.takeIf { it > 0 }
+        if (intent != null) intent.removeExtra(EXTRA_START_TEMPLATE_ID)
+        return id
+    }
+
+    private fun takeGoalId(intent: Intent?): Long? {
+        val id = intent?.getLongExtra(EXTRA_OPEN_GOAL_ID, -1L)?.takeIf { it > 0 }
+        if (intent != null) intent.removeExtra(EXTRA_OPEN_GOAL_ID)
+        return id
+    }
+
+    companion object {
+        /** Виджет просит открыть текущую тренировку сразу. */
+        const val EXTRA_OPEN_WORKOUT = "open_workout"
+
+        /** Виджет просит начать тренировку с этим шаблоном. */
+        const val EXTRA_START_TEMPLATE_ID = "start_template_id"
+        const val EXTRA_OPEN_GOAL_ID = "open_goal_id"
+    }
+}

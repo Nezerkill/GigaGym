@@ -1,0 +1,503 @@
+package ru.gigagym.app.data.reminder
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import ru.gigagym.app.GigaGymApp
+import ru.gigagym.app.MainActivity
+import ru.gigagym.app.R
+import ru.gigagym.app.data.db.entity.GoalEntity
+import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.data.settings.AppSettings
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+object NotificationChannels {
+    const val TRAINING = "training_reminders"
+    const val REST = "rest_timer"
+    const val REST_COUNTDOWN = "rest_timer_countdown"
+    const val GOAL_REVIEW = "goal_review"
+
+    fun ensure(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(TRAINING, "Напоминания о тренировке", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Сообщения в дни тренировок"
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(REST, "Таймер отдыха", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Сигнал об окончании отдыха между подходами"
+                enableVibration(true)
+            },
+        )
+        // Тихий канал для уведомления-отсчёта: перепостановка не озвучивается.
+        manager.createNotificationChannel(
+            NotificationChannel(REST_COUNTDOWN, "Отдых — таймер", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Обратный отсчёт отдыха между подходами"
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(GOAL_REVIEW, "Проверка целей", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Напоминания о проверке активных целей"
+            },
+        )
+    }
+
+    fun canPost(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+}
+
+/** Pure date and identity rules shared by scheduling and unit tests. */
+object GoalReminderSchedule {
+    fun nextReminderEpochDay(
+        enabled: Boolean,
+        status: String,
+        startEpochDay: Long,
+        lastReviewedEpochDay: Long?,
+        intervalDays: Int,
+        lastDeliveredEpochDay: Long? = null,
+    ): Long? {
+        if (!enabled || status != "ACTIVE" || intervalDays <= 0) return null
+        val baseline = maxOfNotNull(startEpochDay, lastReviewedEpochDay, lastDeliveredEpochDay)
+        return baseline + intervalDays
+    }
+
+    fun triggerDateTime(epochDay: Long): LocalDateTime =
+        LocalDate.ofEpochDay(epochDay).atTime(LocalTime.of(9, 0))
+
+    /** The decimal ID is embedded in the URI, so no hash collision can merge alarms. */
+    fun identityUri(goalId: Long): String = "gigagym://goal-reminder/$goalId"
+
+    fun staleGoalIds(scheduledGoalIds: Set<Long>, existingGoalIds: Set<Long>): Set<Long> =
+        scheduledGoalIds - existingGoalIds
+
+    private fun maxOfNotNull(first: Long, vararg values: Long?): Long =
+        values.filterNotNull().fold(first, ::maxOf)
+}
+
+class GoalReminderScheduler(
+    private val context: Context,
+    private val repository: GymRepository,
+) {
+    private val alarmManager: AlarmManager
+        get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val delivered = context.getSharedPreferences(PREFS_GOAL_REMINDERS, Context.MODE_PRIVATE)
+
+    fun schedule(goal: GoalEntity) {
+        delivered.edit().remove(deliveredKey(goal.id)).apply()
+        scheduleStoredGoal(goal)
+    }
+
+    fun cancel(goalId: Long) {
+        alarmManager.cancel(alarmIntent(goalId))
+        NotificationManagerCompat.from(context).cancel(notificationTag(goalId), NOTIFICATION_GOAL_REVIEW)
+        delivered.edit().remove(deliveredKey(goalId)).apply()
+        forgetGoalId(goalId)
+    }
+
+    /** Rebuilds alarms after boot/import; preserves the local post-delivery cursor. */
+    suspend fun rescheduleAll() {
+        val goals = repository.goalsOnce()
+        val existingIds = goals.mapTo(mutableSetOf()) { it.id }
+        GoalReminderSchedule.staleGoalIds(trackedGoalIds(), existingIds).forEach(::cancel)
+        goals.forEach(::scheduleStoredGoal)
+    }
+
+    private fun scheduleStoredGoal(goal: GoalEntity) {
+        rememberGoalId(goal.id)
+        val triggerEpochDay = GoalReminderSchedule.nextReminderEpochDay(
+            enabled = goal.remindersEnabled,
+            status = goal.status,
+            startEpochDay = goal.startEpochDay,
+            lastReviewedEpochDay = goal.lastReviewedEpochDay,
+            intervalDays = goal.reminderIntervalDays,
+            lastDeliveredEpochDay = delivered.getLong(deliveredKey(goal.id), Long.MIN_VALUE)
+                .takeIf { it != Long.MIN_VALUE },
+        )
+        val pendingIntent = alarmIntent(goal.id)
+        if (triggerEpochDay == null) {
+            alarmManager.cancel(pendingIntent)
+            NotificationManagerCompat.from(context).cancel(notificationTag(goal.id), NOTIFICATION_GOAL_REVIEW)
+            return
+        }
+        val triggerMillis = GoalReminderSchedule.triggerDateTime(triggerEpochDay)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            .coerceAtLeast(System.currentTimeMillis() + 1_000L)
+        if (Build.VERSION.SDK_INT >= 31 && !alarmManager.canScheduleExactAlarms()) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
+        } else {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
+        }
+    }
+
+    private fun alarmIntent(goalId: Long): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, GoalReminderReceiver::class.java)
+            .setAction(ACTION_GOAL_REVIEW)
+            .setData(android.net.Uri.parse(GoalReminderSchedule.identityUri(goalId)))
+            .putExtra(EXTRA_GOAL_ID, goalId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun deliveredKey(goalId: Long) = "delivered_$goalId"
+
+    private fun trackedGoalIds(): Set<Long> =
+        delivered.getStringSet(KEY_SCHEDULED_GOAL_IDS, emptySet()).orEmpty()
+            .mapNotNull(String::toLongOrNull)
+            .toSet()
+
+    private fun rememberGoalId(goalId: Long) {
+        val ids = trackedGoalIds().mapTo(mutableSetOf()) { it.toString() }
+        ids += goalId.toString()
+        delivered.edit()
+            .putStringSet(KEY_SCHEDULED_GOAL_IDS, ids)
+            .apply()
+    }
+
+    private fun forgetGoalId(goalId: Long) {
+        val ids = trackedGoalIds().mapTo(mutableSetOf()) { it.toString() }
+        ids -= goalId.toString()
+        delivered.edit()
+            .putStringSet(KEY_SCHEDULED_GOAL_IDS, ids)
+            .apply()
+    }
+
+    private fun notificationTag(goalId: Long) = "goal_reminder_$goalId"
+
+    @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
+    suspend fun onReminderFired(goalId: Long) {
+        val goal = repository.goalWithCriteriaOnce(goalId)?.goal
+        if (goal == null || !goal.remindersEnabled || goal.status != "ACTIVE") {
+            cancel(goalId)
+            return
+        }
+        delivered.edit().putLong(deliveredKey(goalId), LocalDate.now().toEpochDay()).apply()
+        scheduleStoredGoal(goal)
+        if (NotificationChannels.canPost(context)) {
+            NotificationManagerCompat.from(context).notify(
+                notificationTag(goalId),
+                NOTIFICATION_GOAL_REVIEW,
+                NotificationCompat.Builder(context, NotificationChannels.GOAL_REVIEW)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Пора проверить цель")
+                    .setContentText(goal.title)
+                    .setContentIntent(openGoalIntent(context, goalId))
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+    }
+
+    companion object {
+        const val ACTION_GOAL_REVIEW = "ru.gigagym.app.GOAL_REVIEW"
+        const val EXTRA_GOAL_ID = "goal_id"
+        private const val PREFS_GOAL_REMINDERS = "goal_reminder_delivery"
+        private const val KEY_SCHEDULED_GOAL_IDS = "scheduled_goal_ids"
+    }
+}
+
+internal suspend fun runGoalReminderWork(
+    work: suspend () -> Unit,
+    onFailure: (Exception) -> Unit,
+    finish: () -> Unit,
+) {
+    try {
+        work()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        runCatching { onFailure(failure) }
+    } finally {
+        finish()
+    }
+}
+
+class GoalReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != GoalReminderScheduler.ACTION_GOAL_REVIEW) return
+        val goalId = intent.getLongExtra(GoalReminderScheduler.EXTRA_GOAL_ID, -1L)
+        if (goalId <= 0L) return
+        val pending = goAsync()
+        val app = context.applicationContext as GigaGymApp
+        CoroutineScope(Dispatchers.IO).launch {
+            runGoalReminderWork(
+                work = { app.container.goalReminders.onReminderFired(goalId) },
+                onFailure = { Log.e("GoalReminderReceiver", "Unable to process reminder for goal $goalId", it) },
+                finish = pending::finish,
+            )
+        }
+    }
+}
+
+class ReminderScheduler(
+    private val context: Context,
+    private val settings: AppSettings,
+) {
+    private val alarmManager: AlarmManager get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+    fun reschedule() {
+        cancelTraining()
+        val state = settings.state.value
+        if (!state.remindersEnabled) return
+        if (state.reminderDays.isEmpty()) return
+        val today = LocalDate.now().toEpochDay()
+        if (state.remindersPausedUntilEpochDay >= today) return
+        scheduleNextTraining()
+    }
+
+    fun scheduleNextTraining() {
+        val state = settings.state.value
+        if (!state.remindersEnabled || state.reminderDays.isEmpty()) return
+        val now = LocalDateTime.now()
+        var target: LocalDateTime? = null
+        for (offset in 0..7) {
+            val date = now.toLocalDate().plusDays(offset.toLong())
+            if (date.dayOfWeek.value !in state.reminderDays) continue
+            val candidate = date.atTime(state.reminderHour, state.reminderMinute)
+            if (candidate.isAfter(now)) {
+                target = candidate
+                break
+            }
+        }
+        val whenToFire = target ?: return
+        val millis = whenToFire.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, trainingIntent())
+    }
+
+    fun cancelTraining() {
+        alarmManager.cancel(trainingIntent())
+    }
+
+    fun pauseUntil(date: LocalDate?) {
+        settings.update {
+            it.copy(remindersPausedUntilEpochDay = date?.toEpochDay() ?: 0L)
+        }
+        reschedule()
+    }
+
+    /** Отложенный сигнал об окончании отдыха: работает, даже если экран погас. */
+    fun scheduleRest(seconds: Int, exerciseName: String) {
+        if (seconds <= 0) return
+        val trigger = System.currentTimeMillis() + seconds * 1000L
+        val intent = restIntent(exerciseName)
+        if (Build.VERSION.SDK_INT >= 31 && !alarmManager.canScheduleExactAlarms()) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+        } else {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+        }
+    }
+
+    fun cancelRest() {
+        alarmManager.cancel(restIntent(""))
+    }
+
+    private fun trainingIntent(): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        REQ_TRAINING,
+        Intent(context, ReminderReceiver::class.java).setAction(ACTION_TRAINING),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun restIntent(exerciseName: String): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        REQ_REST,
+        Intent(context, RestTimerReceiver::class.java)
+            .setAction(ACTION_REST)
+            .putExtra(EXTRA_EXERCISE, exerciseName),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    companion object {
+        const val ACTION_TRAINING = "ru.gigagym.app.TRAINING_REMINDER"
+        const val ACTION_REST = "ru.gigagym.app.REST_FINISHED"
+        const val ACTION_REST_SKIP = "ru.gigagym.app.REST_SKIP"
+        const val EXTRA_EXERCISE = "exercise"
+        private const val REQ_TRAINING = 1001
+        private const val REQ_REST = 1002
+        internal const val REQ_REST_SKIP = 1003
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ReminderScheduler.ACTION_TRAINING) return
+        val pending = goAsync()
+        val app = context.applicationContext as GigaGymApp
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val today = LocalDate.now()
+                val templates = app.container.repository.templatesOnce()
+                val title = templates.firstOrNull { it.dayOfWeek == today.dayOfWeek.value }?.name
+                    ?: "Ближайшая тренировка ждёт"
+                if (NotificationChannels.canPost(context)) {
+                    NotificationManagerCompat.from(context).notify(
+                        NOTIFICATION_TRAINING,
+                        NotificationCompat.Builder(context, NotificationChannels.TRAINING)
+                            .setSmallIcon(R.drawable.ic_notification)
+                            .setContentTitle("Сегодня тренировка")
+                            .setContentText(title)
+                            .setContentIntent(openAppIntent(context))
+                            .setAutoCancel(true)
+                            .build(),
+                    )
+                }
+            } finally {
+                app.container.reminders.scheduleNextTraining()
+                pending.finish()
+            }
+        }
+    }
+}
+
+class RestTimerReceiver : BroadcastReceiver() {
+    @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val app = context.applicationContext as GigaGymApp
+        when (action) {
+            ReminderScheduler.ACTION_REST_SKIP -> app.container.restTimer.skip()
+            ReminderScheduler.ACTION_REST -> {
+                // Сброс состояния не зависит от права на уведомления.
+                if (NotificationChannels.canPost(context)) {
+                    val exercise = intent.getStringExtra(ReminderScheduler.EXTRA_EXERCISE).orEmpty()
+                    val text = if (exercise.isBlank()) "Можно начинать следующий подход" else "Пора вернуться: $exercise"
+                    // Тот же id, что у отсчёта: финишное уведомление заменяет его.
+                    NotificationManagerCompat.from(context).notify(
+                        NOTIFICATION_REST,
+                        NotificationCompat.Builder(context, NotificationChannels.REST)
+                            .setSmallIcon(R.drawable.ic_notification)
+                            .setContentTitle("Отдых закончился")
+                            .setContentText(text)
+                            .setContentIntent(openAppIntent(context))
+                            .setAutoCancel(true)
+                            .build(),
+                    )
+                }
+                app.container.restTimer.onAlarmFired()
+            }
+        }
+    }
+}
+
+/**
+ * Реализация RestTimerHost: будильник — через AlarmManager (ReminderScheduler),
+ * отсчёт — ongoing-уведомление с системным хронометром обратного отсчёта,
+ * видимое на экране блокировки. Отсчёт рисует система, тики приложения не нужны.
+ */
+class RestTimerController(
+    private val context: Context,
+    private val scheduler: ReminderScheduler,
+) : RestTimerHost {
+    override fun scheduleAlarm(seconds: Int, exerciseName: String) {
+        scheduler.scheduleRest(seconds, exerciseName)
+    }
+
+    override fun cancelAlarm() {
+        scheduler.cancelRest()
+    }
+
+    @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
+    override fun showCountdown(remaining: Int, total: Int, exerciseName: String?) {
+        if (!NotificationChannels.canPost(context)) return
+        val text = exerciseName?.takeIf { it.isNotBlank() } ?: "Следующий подход"
+        val skipIntent = PendingIntent.getBroadcast(
+            context,
+            ReminderScheduler.REQ_REST_SKIP,
+            Intent(context, RestTimerReceiver::class.java).setAction(ReminderScheduler.ACTION_REST_SKIP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        NotificationManagerCompat.from(context).notify(
+            NOTIFICATION_REST,
+            NotificationCompat.Builder(context, NotificationChannels.REST_COUNTDOWN)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Отдых")
+                .setContentText(text)
+                .setContentIntent(openAppIntent(context))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .setWhen(System.currentTimeMillis() + remaining * 1000L)
+                .addAction(0, "Пропустить", skipIntent)
+                .build(),
+        )
+    }
+
+    override fun hideCountdown() {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_REST)
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val relevant = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        if (!relevant) return
+        val app = context.applicationContext as GigaGymApp
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                app.container.reminders.reschedule()
+                app.container.goalReminders.rescheduleAll()
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+    context,
+    0,
+    Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    },
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+)
+
+private fun openGoalIntent(context: Context, goalId: Long): PendingIntent = PendingIntent.getActivity(
+    context,
+    0,
+    Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        data = android.net.Uri.parse(GoalReminderSchedule.identityUri(goalId))
+        putExtra(MainActivity.EXTRA_OPEN_GOAL_ID, goalId)
+    },
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+)
+
+private const val NOTIFICATION_TRAINING = 2001
+private const val NOTIFICATION_REST = 2002
+private const val NOTIFICATION_GOAL_REVIEW = 2003

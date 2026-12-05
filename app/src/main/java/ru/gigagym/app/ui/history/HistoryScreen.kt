@@ -1,0 +1,548 @@
+package ru.gigagym.app.ui.history
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.format
+import ru.gigagym.app.ui.components.AppCard
+import ru.gigagym.app.ui.components.DividerLine
+import ru.gigagym.app.ui.components.EmptyState
+import ru.gigagym.app.ui.components.LineChart
+import ru.gigagym.app.ui.components.LoadingScreen
+import ru.gigagym.app.ui.components.ScreenTopBar
+import ru.gigagym.app.ui.components.SectionTitle
+import ru.gigagym.app.ui.components.TextAction
+import ru.gigagym.app.ui.util.ConfirmDialog
+import ru.gigagym.app.util.Dates
+import java.time.LocalDate
+
+@Composable
+fun HistoryScreen(
+    viewModel: HistoryViewModel,
+    onBack: () -> Unit,
+    onOpenExercise: (Long) -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    var pendingDelete by remember { mutableStateOf<SessionUi?>(null) }
+    // Раскрытие карточки — чисто UI-состояние: при переключении дня оно сбрасывается.
+    var expandedSessionId by rememberSaveable(state.selectedDate) { mutableStateOf<Long?>(null) }
+
+    Scaffold(
+        topBar = {
+            ScreenTopBar(
+                title = "История",
+                subtitle = state.monthTitle,
+                onBack = onBack,
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        if (state.loading) {
+            LoadingScreen(Modifier.padding(padding))
+            return@Scaffold
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            state.exerciseFocus?.let { focus ->
+                item(key = "focus") {
+                    ExerciseFocusCard(focus = focus, onOpenExercise = onOpenExercise)
+                }
+            }
+
+            item(key = "calendar") {
+                CalendarCard(
+                    monthTitle = state.monthTitle,
+                    weeks = state.weeks,
+                    monthSessionCount = state.monthSessionCount,
+                    onPrevious = viewModel::previousMonth,
+                    onNext = viewModel::nextMonth,
+                    onSelectDate = viewModel::selectDate,
+                )
+            }
+
+            item(key = "day-title") {
+                SectionTitle(Dates.full(state.selectedDate))
+            }
+
+            if (state.selectedSessions.isEmpty()) {
+                item(key = "empty") {
+                    EmptyState(
+                        title = "Пока пусто",
+                        text = "В этот день завершённых тренировок нет. Выбери другой день в календаре.",
+                    )
+                }
+            } else {
+                items(state.selectedSessions, key = { it.id }) { session ->
+                    SessionCard(
+                        session = session,
+                        expanded = expandedSessionId == session.id,
+                        onToggle = {
+                            expandedSessionId =
+                                if (expandedSessionId == session.id) null else session.id
+                        },
+                        onOpenExercise = onOpenExercise,
+                        onDelete = { pendingDelete = session },
+                    )
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { session ->
+        ConfirmDialog(
+            title = "Удалить тренировку?",
+            text = "«${session.title}», ${session.workingSets} ${setsWord(session.workingSets)}. " +
+                "Запись исчезнет из истории, прогресса и рекордов. Отменить нельзя.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteSession(session.id)
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+}
+
+@Composable
+private fun CalendarCard(
+    monthTitle: String,
+    weeks: List<List<HistoryDayCell>>,
+    monthSessionCount: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onPrevious) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий месяц")
+            }
+            Text(
+                text = monthTitle,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onNext) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Следующий месяц")
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth()) {
+            Schedule.dayShort.forEach { day ->
+                Text(
+                    text = day,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        weeks.forEach { week ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                week.forEach { cell ->
+                    val date = cell.date
+                    if (date == null) {
+                        Spacer(Modifier.weight(1f).height(44.dp))
+                    } else {
+                        DayCell(cell = cell, onClick = { onSelectDate(date) })
+                    }
+                }
+            }
+        }
+
+        if (monthSessionCount > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "$monthSessionCount ${sessionsWord(monthSessionCount)} в этом месяце",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.DayCell(cell: HistoryDayCell, onClick: () -> Unit) {
+    val date = cell.date ?: return
+    val shape = RoundedCornerShape(12.dp)
+    val background = when {
+        cell.selected -> MaterialTheme.colorScheme.primary
+        cell.hasSession -> MaterialTheme.colorScheme.surfaceContainerHighest
+        else -> Color.Transparent
+    }
+    val contentColor = when {
+        cell.selected -> MaterialTheme.colorScheme.onPrimary
+        cell.today -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val dotColor = when {
+        cell.selected -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .height(44.dp)
+            .clip(shape)
+            .background(background)
+            .then(
+                if (cell.today) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = date.dayOfMonth.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (cell.selected || cell.today) FontWeight.SemiBold else FontWeight.Normal,
+                color = contentColor,
+            )
+            Spacer(Modifier.height(2.dp))
+            Box(
+                Modifier
+                    .size(4.dp)
+                    .background(if (cell.hasSession) dotColor else Color.Transparent, CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExerciseFocusCard(
+    focus: ExerciseFocusUi,
+    onOpenExercise: (Long) -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Filled.Star,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "История упражнения",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = focus.name,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        Row {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Прошлый раз",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(focus.lastSummary, style = MaterialTheme.typography.titleMedium)
+                focus.lastDate?.let { date ->
+                    Text(
+                        text = Dates.short(date),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Рекорд",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val record = focus.record
+                Text(
+                    text = if (record != null) {
+                        "${record.bestWeightKg.format()} кг × ${record.bestWeightReps}"
+                    } else {
+                        "—"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                record?.let {
+                    Text(
+                        text = "расчётный максимум ${it.bestE1rmKg.format()} кг",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (focus.points.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Максимальный рабочий вес по тренировкам",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LineChart(points = focus.points, height = 130.dp)
+        } else {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Пока нет завершённых тренировок с этим упражнением.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        TextAction(text = "Открыть упражнение", onClick = { onOpenExercise(focus.exerciseId) })
+    }
+}
+
+@Composable
+private fun SessionCard(
+    session: SessionUi,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onOpenExercise: (Long) -> Unit,
+    onDelete: () -> Unit,
+) {
+    AppCard(onClick = onToggle) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = session.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${session.displayTime} · ${Dates.duration(session.durationMinutes)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = if (session.volumeKg > 0) "${session.volumeKg.format()} кг" else "—",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "${session.workingSets} ${setsWord(session.workingSets)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (session.note.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Заметка: ${session.note}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (session.feeling.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Самочувствие: ${session.feeling}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (expanded) {
+            DividerLine(Modifier.padding(top = 12.dp, bottom = 4.dp))
+            session.exercises.forEach { exercise ->
+                ExerciseBlock(exercise = exercise, onOpenExercise = onOpenExercise)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (expanded) "Свернуть" else "Подробнее",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.weight(1f))
+            if (expanded) {
+                Text(
+                    text = "Удалить",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .clickable(onClick = onDelete)
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseBlock(
+    exercise: ExerciseResultUi,
+    onOpenExercise: (Long) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onOpenExercise(exercise.exerciseId) }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = exercise.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (exercise.timed) {
+                        "${exercise.workingSets} ${setsWord(exercise.workingSets)}"
+                    } else {
+                        "${exercise.workingSets} ${setsWord(exercise.workingSets)} · " +
+                            "${exercise.volumeKg.format()} кг"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "Открыть",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+
+        exercise.working.forEach { line -> SetLine(line) }
+
+        if (exercise.warmups.isNotEmpty()) {
+            Text(
+                text = "Разминка: " + exercise.warmups.joinToString(", ") { it.text },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetLine(line: SetLineUi) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "•",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = line.text,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        line.rir?.let { rir ->
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "· $rir",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun sessionsWord(count: Int): String {
+    val mod100 = count % 100
+    val mod10 = count % 10
+    return when {
+        mod100 in 11..14 -> "тренировок"
+        mod10 == 1 -> "тренировка"
+        mod10 in 2..4 -> "тренировки"
+        else -> "тренировок"
+    }
+}
+
+private fun setsWord(count: Int): String {
+    val mod100 = count % 100
+    val mod10 = count % 10
+    return when {
+        mod100 in 11..14 -> "подходов"
+        mod10 == 1 -> "подход"
+        mod10 in 2..4 -> "подхода"
+        else -> "подходов"
+    }
+}

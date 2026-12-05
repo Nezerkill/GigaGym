@@ -1,0 +1,208 @@
+package ru.gigagym.app.ui.library
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.data.db.entity.ExerciseEntity
+import ru.gigagym.app.data.media.previewPhoto
+import ru.gigagym.app.data.model.Equipment
+import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.domain.format
+import ru.gigagym.app.ui.components.AppCard
+import ru.gigagym.app.ui.components.EmptyState
+import ru.gigagym.app.ui.components.ExercisePhoto
+import ru.gigagym.app.ui.components.LoadingScreen
+import ru.gigagym.app.ui.components.ScreenTopBar
+
+@Composable
+fun LibraryScreen(
+    viewModel: LibraryViewModel,
+    onBack: () -> Unit,
+    onOpenExercise: (Long) -> Unit,
+    onCreateExercise: () -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+
+    Scaffold(
+        topBar = {
+            ScreenTopBar(
+                title = "База упражнений",
+                subtitle = "${state.exercises.size} упражнений",
+                onBack = onBack,
+            ) {
+                IconButton(onClick = onCreateExercise) {
+                    Icon(Icons.Filled.Add, contentDescription = "Своё упражнение")
+                }
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::setQuery,
+                placeholder = { Text("Поиск упражнения") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.muscle == null,
+                    onClick = { state.muscle?.let { viewModel.toggleMuscle(it) } },
+                    label = { Text("Все группы") },
+                )
+                MuscleGroup.entries.forEach { group ->
+                    FilterChip(
+                        selected = state.muscle == group,
+                        onClick = { viewModel.toggleMuscle(group) },
+                        label = { Text(group.label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.equipment == null,
+                    onClick = { state.equipment?.let { viewModel.toggleEquipment(it) } },
+                    label = { Text("Любое оборудование") },
+                )
+                Equipment.entries.forEach { eq ->
+                    FilterChip(
+                        selected = state.equipment == eq,
+                        onClick = { viewModel.toggleEquipment(eq) },
+                        label = { Text(eq.label) },
+                    )
+                }
+            }
+
+            if (state.loading) {
+                LoadingScreen(Modifier.weight(1f))
+            } else if (state.exercises.isEmpty()) {
+                EmptyState(
+                    title = "Ничего не нашлось",
+                    text = "Измени фильтр или добавь своё упражнение.",
+                    actionText = "Добавить своё",
+                    onAction = onCreateExercise,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(state.exercises, key = { it.id }) { exercise ->
+                        ExerciseCard(exercise) { onOpenExercise(exercise.id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseCard(exercise: ExerciseEntity, onClick: () -> Unit) {
+    AppCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ExercisePhoto(
+                path = exercise.previewPhoto(),
+                equipment = exercise.equipment,
+                modifier = Modifier
+                    .size(56.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp)),
+                maxPhotoDimensionPx = 192,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        exercise.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (exercise.isCustom) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.padding(start = 6.dp),
+                        ) {
+                            Text(
+                                "своё",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "${exercise.muscleGroup.label} · ${exercise.equipment.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    buildString {
+                        append("${exercise.repMin}–${exercise.repMax} ")
+                        append(if (exercise.isTimed) "с" else "повт.")
+                        if (!exercise.isTimed) append(" · шаг ${exercise.weightStepKg.format()} кг")
+                        append(" · отдых ${exercise.restSeconds} с")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,419 @@
+package ru.gigagym.app.ui.workout
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import ru.gigagym.app.data.db.entity.ExerciseEntity
+import ru.gigagym.app.data.db.entity.SetLogEntity
+import ru.gigagym.app.data.db.relation.SessionWithData
+import ru.gigagym.app.data.db.relation.TemplateWithExercises
+import ru.gigagym.app.data.model.RirLevel
+import ru.gigagym.app.data.reminder.RestTimer
+import ru.gigagym.app.data.reminder.RestTimerState
+import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.data.repo.HistoryMapper
+import ru.gigagym.app.data.settings.AppSettings
+import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.PainMark
+import ru.gigagym.app.domain.PainTracking
+import ru.gigagym.app.domain.PainZone
+import ru.gigagym.app.domain.WeightSuggestion
+import ru.gigagym.app.domain.WeightSuggestionEngine
+import ru.gigagym.app.domain.model.ExercisePlan
+import java.time.LocalDate
+
+@Immutable
+data class WorkSetUi(
+    val id: Long,
+    val weightKg: Double,
+    val reps: Int,
+    val rir: RirLevel?,
+    val isWarmup: Boolean,
+    val setNumber: Int,
+    val durationSeconds: Int? = null,
+    val distanceMeters: Double? = null,
+) {
+    fun quantityLabel(): String = when {
+        distanceMeters != null -> "${distanceMeters.toInt()} м"
+        durationSeconds != null -> "$durationSeconds с"
+        else -> "$reps повт."
+    }
+
+    companion object {
+        fun fromEntity(set: SetLogEntity, timed: Boolean): WorkSetUi = WorkSetUi(
+            id = set.id,
+            weightKg = set.weightKg,
+            reps = if (timed) 0 else set.reps,
+            rir = set.rir,
+            isWarmup = set.isWarmup,
+            setNumber = set.setNumber,
+            durationSeconds = if (timed && set.distanceMeters == null) {
+                set.durationSeconds ?: set.reps
+            } else {
+                set.durationSeconds
+            },
+            distanceMeters = set.distanceMeters,
+        )
+    }
+}
+
+@Immutable
+data class WorkoutItemUi(
+    val sessionExerciseId: Long,
+    val exercise: ExerciseEntity,
+    val plannedSets: Int,
+    val repMin: Int,
+    val repMax: Int,
+    val note: String,
+    val sets: List<WorkSetUi>,
+    val suggestion: WeightSuggestion,
+    val lastSummary: String?,
+    val restSeconds: Int,
+    val replacedFromName: String?,
+    val startWeightKg: Double?,
+    val isSkipped: Boolean = false,
+) {
+    val workingSets: List<WorkSetUi> = sets.filter { !it.isWarmup }
+    val isComplete: Boolean = !isSkipped && workingSets.size >= plannedSets
+}
+
+@Immutable
+data class WorkoutUiState(
+    val loading: Boolean = true,
+    val sessionId: Long? = null,
+    val title: String = "",
+    val startedAt: Long = 0,
+    val items: List<WorkoutItemUi> = emptyList(),
+    val deloadActive: Boolean = false,
+    val exerciseById: Map<Long, ExerciseEntity> = emptyMap(),
+) {
+    val hasSession: Boolean get() = sessionId != null
+    val totalWorkingSets: Int get() = items.sumOf { it.workingSets.size }
+    val plannedSets: Int get() = items.filterNot { it.isSkipped }.sumOf { it.plannedSets }
+    val volumeKg: Double get() = items
+        .filterNot { it.exercise.isTimed }
+        .sumOf { item -> item.workingSets.filter { it.durationSeconds == null && it.distanceMeters == null }
+            .sumOf { it.weightKg * it.reps } }
+}
+
+@Immutable
+data class PainUiState(
+    val today: Map<Long, Set<PainZone>> = emptyMap(),
+    val warnings: Map<Long, PainZone> = emptyMap(),
+)
+
+sealed interface WorkoutEvent {
+    data object RestFinished : WorkoutEvent
+    data class Failed(val message: String) : WorkoutEvent
+}
+
+private data class Core(
+    val session: SessionWithData?,
+    val exercises: List<ExerciseEntity>,
+    val sessions: List<SessionWithData>,
+    val templates: List<TemplateWithExercises>,
+    val delta: Double?,
+)
+
+class WorkoutViewModel(
+    private val repository: GymRepository,
+    private val settings: AppSettings,
+    private val restTimer: RestTimer,
+) : ViewModel() {
+
+    private val elapsed = MutableStateFlow(0L)
+    private var tickJob: Job? = null
+
+    private val _events = MutableSharedFlow<WorkoutEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<WorkoutEvent> = _events.asSharedFlow()
+
+    private val core = combine(
+        repository.activeSession,
+        repository.exercises,
+        repository.sessions,
+        repository.templates,
+        settings.state,
+    ) { session, exercises, sessions, templates, settingsState ->
+        val today = LocalDate.now()
+        val deloadActive = settingsState.deloadWeekStartEpochDay == Schedule.weekStart(today).toEpochDay() &&
+            settingsState.deloadEnabled
+        Core(session, exercises, sessions, templates, if (deloadActive) 0.75 else null)
+    }
+
+    /**
+     * Тяжёлая часть состояния: разбор истории и подсказки веса по каждому
+     * упражнению. Пересчитывается только при изменении данных, а не на каждом
+     * тике таймера, иначе вся история разбиралась бы раз в секунду.
+     */
+    private val content: Flow<WorkoutUiState> = core
+        .map { c -> build(c) }
+        .flowOn(Dispatchers.Default)
+
+    /**
+     * Данные экрана без таймеров: хронометр и отдых вынесены в отдельные
+     * StateFlow. Иначе тик раз в секунду пересобирал весь WorkoutScreen и
+     * карточки упражнений — прокрутка тренировки заметно подёргивалась.
+     */
+    val state: StateFlow<WorkoutUiState> =
+        content.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkoutUiState())
+
+    val painState: StateFlow<PainUiState> = repository.painMarks
+        .map { entities ->
+            val marks = entities.mapNotNull { entity ->
+                PainTracking.parseZone(entity.zone)?.let { zone ->
+                    PainMark(entity.exerciseId, entity.epochDay, zone)
+                }
+            }
+            val today = LocalDate.now().toEpochDay()
+            PainUiState(
+                today = marks.filter { it.epochDay == today }
+                    .groupBy { it.exerciseId }
+                    .mapValues { (_, values) -> values.map { it.zone }.toSet() },
+                warnings = marks.groupBy { it.exerciseId }.mapNotNull { (exerciseId, exerciseMarks) ->
+                    PainTracking.warningZone(exerciseMarks)?.let { exerciseId to it }
+                }.toMap(),
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PainUiState())
+
+    /** Хронометр тренировки: читает только верхняя панель. */
+    val elapsedSec: StateFlow<Long> = elapsed.asStateFlow()
+
+    /** Таймер отдыха: читает только нижняя панель. */
+    val rest: StateFlow<RestTimerState> = restTimer.state
+
+    init {
+        viewModelScope.launch {
+            restTimer.finished.collect { _events.tryEmit(WorkoutEvent.RestFinished) }
+        }
+        tickJob = viewModelScope.launch {
+            while (true) {
+                delay(1_000)
+                val startedAt = state.value.startedAt
+                elapsed.value = if (startedAt > 0) {
+                    ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        tickJob?.cancel()
+    }
+
+    // ------------------------------------------------------------- действия
+
+    fun logSet(
+        item: WorkoutItemUi,
+        weightKg: Double,
+        reps: Int,
+        rir: RirLevel?,
+        isWarmup: Boolean = false,
+        durationSeconds: Int? = null,
+        distanceMeters: Double? = null,
+    ) {
+        val sessionId = state.value.sessionId ?: return
+        viewModelScope.launch {
+            val number = if (isWarmup) {
+                item.sets.size + 1
+            } else {
+                item.sets.count { !it.isWarmup } + 1
+            }
+            repository.logSet(
+                sessionId = sessionId,
+                sessionExerciseId = item.sessionExerciseId,
+                exerciseId = item.exercise.id,
+                setNumber = number,
+                weightKg = weightKg,
+                reps = reps,
+                rir = rir,
+                isWarmup = isWarmup,
+                durationSeconds = durationSeconds,
+                distanceMeters = distanceMeters,
+            )
+            if (!isWarmup) restTimer.start(item.restSeconds, item.exercise.name)
+        }
+    }
+
+    fun addWarmup(item: WorkoutItemUi, workingWeight: Double) {
+        val sessionId = state.value.sessionId ?: return
+        if (workingWeight <= 0) return
+        viewModelScope.launch {
+            val step = item.exercise.weightStepKg
+            val half = WeightSuggestionEngine.roundToStep(workingWeight * 0.5, step)
+            val threeQuarters = WeightSuggestionEngine.roundToStep(workingWeight * 0.75, step)
+            val repsLight = if (item.exercise.isTimed) (item.repMax / 2).coerceAtLeast(10) else 10
+            val repsHeavy = if (item.exercise.isTimed) (item.repMax / 2).coerceAtLeast(5) else 5
+            val base = item.sets.size
+            repository.logSet(
+                sessionId, item.sessionExerciseId, item.exercise.id, base + 1, half,
+                if (item.exercise.isTimed) 0 else repsLight, null, true,
+                durationSeconds = if (item.exercise.isTimed) repsLight else null,
+            )
+            repository.logSet(
+                sessionId, item.sessionExerciseId, item.exercise.id, base + 2, threeQuarters,
+                if (item.exercise.isTimed) 0 else repsHeavy, null, true,
+                durationSeconds = if (item.exercise.isTimed) repsHeavy else null,
+            )
+        }
+    }
+
+    fun deleteSet(setId: Long) {
+        viewModelScope.launch { repository.deleteSet(setId) }
+    }
+
+    fun skipRest() {
+        restTimer.skip()
+    }
+
+    fun addRest(seconds: Int) {
+        restTimer.add(seconds)
+    }
+
+    fun replaceExercise(sessionExerciseId: Long, newExerciseId: Long, forever: Boolean = false) {
+        viewModelScope.launch {
+            val item = state.value.items.firstOrNull { it.sessionExerciseId == sessionExerciseId }
+            if (item != null && item.sets.isNotEmpty()) {
+                _events.tryEmit(WorkoutEvent.Failed("Сначала удали записанные подходы этого упражнения"))
+                return@launch
+            }
+            val sessionId = state.value.sessionId
+            repository.replaceExerciseForToday(sessionExerciseId, newExerciseId)
+            if (forever && sessionId != null && item != null) {
+                val replaced = repository.replaceExerciseForever(sessionId, item.exercise.id, newExerciseId)
+                if (!replaced) {
+                    _events.tryEmit(WorkoutEvent.Failed("Упражнение заменено только на сегодня: день не привязан к шаблону"))
+                }
+            }
+        }
+    }
+
+    fun addExercise(exerciseId: Long) {
+        val sessionId = state.value.sessionId ?: return
+        viewModelScope.launch { repository.addExerciseToSession(sessionId, exerciseId) }
+    }
+
+    fun removeExercise(sessionExerciseId: Long) {
+        viewModelScope.launch { repository.removeSessionExercise(sessionExerciseId) }
+    }
+
+    /** Пропуск упражнения в текущей тренировке. Записанные подходы не трогаем. */
+    fun setSkipped(item: WorkoutItemUi, skipped: Boolean) {
+        if (skipped && item.sets.isNotEmpty()) {
+            _events.tryEmit(WorkoutEvent.Failed("Сначала удали записанные подходы"))
+            return
+        }
+        viewModelScope.launch { repository.setSessionExerciseSkipped(item.sessionExerciseId, skipped) }
+    }
+
+    fun togglePain(exerciseId: Long, zone: PainZone) {
+        viewModelScope.launch {
+            repository.togglePainMark(exerciseId, LocalDate.now().toEpochDay(), zone.name)
+        }
+    }
+
+    fun finish(note: String, feeling: String, onFinished: (Long) -> Unit) {
+        val sessionId = state.value.sessionId ?: return
+        viewModelScope.launch {
+            restTimer.skip()
+            repository.finishSession(sessionId, note, feeling)
+            onFinished(sessionId)
+        }
+    }
+
+    fun startSessionIfNeeded(templateId: Long?, onReady: () -> Unit) {
+        viewModelScope.launch {
+            if (repository.activeSessionOnce() == null) {
+                repository.startSession(templateId, LocalDate.now())
+            }
+            onReady()
+        }
+    }
+
+    // ------------------------------------------------------------- состояние
+
+    private fun build(c: Core): WorkoutUiState {
+        val session = c.session
+        if (session == null) {
+            return WorkoutUiState(loading = false)
+        }
+        val exerciseById = c.exercises.associateBy { it.id }
+        // Стартовые веса из программы: нужны, пока по упражнению нет истории.
+        val startWeights = c.templates
+            .firstOrNull { it.template.id == session.session.templateId }
+            ?.sortedItems
+            .orEmpty()
+            .associate { it.exerciseId to it.startWeightKg }
+        // «Прошлый раз» — только завершённые тренировки, без текущей сессии.
+        val previousSessions = c.sessions.filter {
+            it.session.id != session.session.id && it.session.finishedAt != null
+        }
+        val history = HistoryMapper.byExercise(
+            previousSessions,
+            c.exercises.filter { it.isTimed }.map { it.id }.toSet(),
+        )
+        val items = session.orderedExercises.mapNotNull { item ->
+            val exercise = exerciseById[item.exerciseId] ?: return@mapNotNull null
+            val plan = ExercisePlan(
+                exerciseId = exercise.id,
+                name = exercise.name,
+                repMin = item.repMin,
+                repMax = item.repMax,
+                stepKg = exercise.weightStepKg,
+                plannedSets = item.plannedSets,
+                isTimed = exercise.isTimed,
+            )
+            val sets = session.sets
+                .filter { it.exerciseId == exercise.id && it.isCompleted }
+                .sortedWith(compareBy({ it.isWarmup }, { it.setNumber }, { it.id }))
+                .map {
+                    WorkSetUi.fromEntity(it, timed = exercise.isTimed)
+                }
+            val historyForExercise = history[exercise.id].orEmpty()
+            WorkoutItemUi(
+                sessionExerciseId = item.id,
+                exercise = exercise,
+                plannedSets = item.plannedSets,
+                repMin = item.repMin,
+                repMax = item.repMax,
+                note = item.note,
+                sets = sets,
+                suggestion = WeightSuggestionEngine.suggest(plan, historyForExercise, c.delta),
+                lastSummary = historyForExercise.firstOrNull()
+                    ?.let { HistoryMapper.summary(it.sets) },
+                restSeconds = exercise.restSeconds,
+                replacedFromName = item.replacedFromExerciseId?.let { exerciseById[it]?.name },
+                startWeightKg = startWeights[exercise.id],
+                isSkipped = item.isSkipped,
+            )
+        }
+        return WorkoutUiState(
+            loading = false,
+            sessionId = session.session.id,
+            title = session.session.title,
+            startedAt = session.session.startedAt,
+            items = items,
+            deloadActive = c.delta != null,
+            exerciseById = exerciseById,
+        )
+    }
+}
