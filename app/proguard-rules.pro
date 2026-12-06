@@ -19,6 +19,13 @@
 -keepclasseswithmembers class ru.gigagym.app.data.backup.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class ru.gigagym.app.data.update.**$$serializer { *; }
+-keepclassmembers class ru.gigagym.app.data.update.** {
+    *** Companion;
+}
+-keepclasseswithmembers class ru.gigagym.app.data.update.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # Виджет и приёмники создаются системой по имени класса из manifest.
 -keep class ru.gigagym.app.ui.widget.** { *; }
