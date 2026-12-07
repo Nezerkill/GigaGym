@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
+import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.data.repo.ProgramAddResult
@@ -76,6 +77,7 @@ data class TodayUiState(
 class TodayViewModel(
     private val repository: GymRepository,
     private val settings: AppSettings,
+    private val health: HealthConnectExporter,
 ) : ViewModel() {
 
     /** Снимок базовых списков: чтобы не смешивать их в одном combine. */
@@ -147,7 +149,11 @@ class TodayViewModel(
     fun finishActive(note: String, feeling: String, onDone: (Long?) -> Unit) {
         viewModelScope.launch {
             val id = repository.activeSessionOnce()?.session?.id ?: return@launch
-            onDone(if (repository.finishSession(id, note, feeling)) id else null)
+            val kept = repository.finishSession(id, note, feeling)
+            if (kept && settings.current.healthAutoExport) {
+                launch(Dispatchers.IO) { health.exportIfGranted() }
+            }
+            onDone(if (kept) id else null)
         }
     }
 

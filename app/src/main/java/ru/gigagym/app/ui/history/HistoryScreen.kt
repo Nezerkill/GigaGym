@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -99,40 +101,102 @@ fun HistoryScreen(
                 }
             }
 
-            item(key = "calendar") {
-                CalendarCard(
-                    monthTitle = state.monthTitle,
-                    weeks = state.weeks,
-                    monthSessionCount = state.monthSessionCount,
-                    onPrevious = viewModel::previousMonth,
-                    onNext = viewModel::nextMonth,
-                    onSelectDate = viewModel::selectDate,
-                )
-            }
-
-            item(key = "day-title") {
-                SectionTitle(Dates.full(state.selectedDate))
-            }
-
-            if (state.selectedSessions.isEmpty()) {
-                item(key = "empty") {
-                    EmptyState(
-                        title = "Пока пусто",
-                        text = "В этот день завершённых тренировок нет. Выбери другой день в календаре.",
+            item(key = "mode") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !state.listMode,
+                        onClick = { viewModel.setListMode(false) },
+                        label = { Text("День") },
+                    )
+                    FilterChip(
+                        selected = state.listMode,
+                        onClick = { viewModel.setListMode(true) },
+                        label = { Text("Список") },
                     )
                 }
+            }
+
+            if (state.listMode) {
+                item(key = "filters") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "all") {
+                            FilterChip(
+                                selected = state.filterExerciseId == null,
+                                onClick = { viewModel.setExerciseFilter(null) },
+                                label = { Text("Все упражнения") },
+                            )
+                        }
+                        items(state.filterOptions, key = { it.id }) { option ->
+                            FilterChip(
+                                selected = state.filterExerciseId == option.id,
+                                onClick = { viewModel.setExerciseFilter(option.id) },
+                                label = { Text(option.name) },
+                            )
+                        }
+                    }
+                }
+                if (state.months.isEmpty()) {
+                    item(key = "list-empty") {
+                        EmptyState(
+                            title = "Пока пусто",
+                            text = "Завершённых тренировок нет. Начни тренировку с главного экрана.",
+                        )
+                    }
+                } else {
+                    state.months.forEach { group ->
+                        item(key = "month-${group.month}") {
+                            SectionTitle(group.title)
+                        }
+                        items(group.sessions, key = { "list-${it.id}" }) { session ->
+                            SessionCard(
+                                session = session,
+                                expanded = expandedSessionId == session.id,
+                                onToggle = {
+                                    expandedSessionId =
+                                        if (expandedSessionId == session.id) null else session.id
+                                },
+                                onOpenExercise = onOpenExercise,
+                                onDelete = { pendingDelete = session },
+                            )
+                        }
+                    }
+                }
             } else {
-                items(state.selectedSessions, key = { it.id }) { session ->
-                    SessionCard(
-                        session = session,
-                        expanded = expandedSessionId == session.id,
-                        onToggle = {
-                            expandedSessionId =
-                                if (expandedSessionId == session.id) null else session.id
-                        },
-                        onOpenExercise = onOpenExercise,
-                        onDelete = { pendingDelete = session },
+                item(key = "calendar") {
+                    CalendarCard(
+                        monthTitle = state.monthTitle,
+                        weeks = state.weeks,
+                        monthSessionCount = state.monthSessionCount,
+                        onPrevious = viewModel::previousMonth,
+                        onNext = viewModel::nextMonth,
+                        onSelectDate = viewModel::selectDate,
                     )
+                }
+
+                item(key = "day-title") {
+                    SectionTitle(Dates.full(state.selectedDate))
+                }
+
+                if (state.selectedSessions.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyState(
+                            title = "Пока пусто",
+                            text = "В этот день завершённых тренировок нет. Выбери другой день в календаре.",
+                        )
+                    }
+                } else {
+                    items(state.selectedSessions, key = { it.id }) { session ->
+                        SessionCard(
+                            session = session,
+                            expanded = expandedSessionId == session.id,
+                            onToggle = {
+                                expandedSessionId =
+                                    if (expandedSessionId == session.id) null else session.id
+                            },
+                            onOpenExercise = onOpenExercise,
+                            onDelete = { pendingDelete = session },
+                        )
+                    }
                 }
             }
         }

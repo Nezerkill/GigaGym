@@ -16,6 +16,7 @@ import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.domain.Metrics
+import ru.gigagym.app.domain.MuscleGroupVolume
 import ru.gigagym.app.domain.WeeklyVolume
 import java.time.LocalDate
 
@@ -47,6 +48,8 @@ data class ProgressUiState(
     val totalSessions: Int = 0,
     /** Суммарный тоннаж всех завершённых тренировок за всё время. */
     val totalVolumeKg: Double = 0.0,
+    /** Объём текущей недели по группам мышц. */
+    val muscleVolume: List<MuscleGroupVolume> = emptyList(),
 )
 
 class ProgressViewModel(
@@ -66,7 +69,9 @@ class ProgressViewModel(
         val results = finished.map { HistoryMapper.toDomain(it, timedExerciseIds) }
         val exerciseById = exercises.associateBy { it.id }
 
-        val records = HistoryMapper.byExercise(finished, timedExerciseIds)
+        val byExercise = HistoryMapper.byExercise(finished, timedExerciseIds)
+
+        val records = byExercise
             .mapNotNull { (exerciseId, history) ->
                 val exercise = exerciseById[exerciseId]
                 val record = Metrics.exerciseRecord(exerciseId, history, exercise?.isTimed == true)
@@ -103,6 +108,11 @@ class ProgressViewModel(
             measurements = measurements,
             totalSessions = finished.size,
             totalVolumeKg = results.sumOf { it.totalVolumeKg },
+            muscleVolume = Metrics.weeklyVolumeByMuscleGroup(
+                history = byExercise,
+                groupOf = { id -> exerciseById[id]?.muscleGroup },
+                today = today,
+            ),
         )
     }
         // Рекорды и недельный объём пересчитываются по всей истории: с главного
@@ -114,11 +124,15 @@ class ProgressViewModel(
             initialValue = ProgressUiState(),
         )
 
-    /** Пишет вес на сегодня; повторная запись за день обновляет существующую. */
-    fun addBodyWeight(kg: Double) {
+    /** Пишет вес на выбранную дату; повторная запись за день обновляет существующую. */
+    fun saveBodyWeight(date: LocalDate, kg: Double, editing: BodyWeightEntity? = null) {
         if (kg <= 0.0) return
         viewModelScope.launch {
-            repository.upsertBodyWeight(LocalDate.now().toEpochDay(), kg)
+            // При смене даты старая запись за другой день больше не нужна.
+            if (editing != null && editing.epochDay != date.toEpochDay()) {
+                repository.deleteBodyWeight(editing.id)
+            }
+            repository.upsertBodyWeight(date.toEpochDay(), kg)
         }
     }
 
@@ -149,16 +163,26 @@ class ProgressViewModel(
         viewModelScope.launch { repository.deleteBodyMeasurement(id) }
     }
 
-    fun addCardio(distanceKm: Double, durationSec: Int, pulse: Int?, note: String) {
+    fun saveCardio(
+        type: String,
+        date: LocalDate,
+        distanceKm: Double,
+        durationSec: Int,
+        pulse: Int?,
+        note: String,
+        editing: CardioLogEntity? = null,
+    ) {
         if (distanceKm <= 0.0 || durationSec <= 0) return
         viewModelScope.launch {
             repository.upsertCardio(
                 CardioLogEntity(
-                    epochDay = LocalDate.now().toEpochDay(),
+                    id = editing?.id ?: 0,
+                    epochDay = date.toEpochDay(),
                     distanceKm = distanceKm,
                     durationSec = durationSec,
                     avgPulse = pulse,
                     note = note.trim(),
+                    type = type,
                 ),
             )
         }

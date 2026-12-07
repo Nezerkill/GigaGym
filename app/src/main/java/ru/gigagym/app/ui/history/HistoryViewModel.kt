@@ -49,6 +49,7 @@ data class ExerciseResultUi(
 @Immutable
 data class SessionUi(
     val id: Long,
+    val date: LocalDate,
     val title: String,
     val displayTime: String,
     val durationMinutes: Int,
@@ -57,6 +58,24 @@ data class SessionUi(
     val exercises: List<ExerciseResultUi>,
     val note: String,
     val feeling: String,
+)
+
+@Immutable
+data class ExerciseFilterOption(val id: Long, val name: String)
+
+/** Месяц в режиме списка: заголовок и его тренировки. */
+@Immutable
+data class MonthSessionsUi(
+    val month: YearMonth,
+    val title: String,
+    val sessions: List<SessionUi>,
+)
+
+/** Режим истории и фильтр по упражнению переключаются вместе. */
+@Immutable
+data class HistoryListOptions(
+    val listMode: Boolean = false,
+    val exerciseId: Long? = null,
 )
 
 /** Ячейка календаря: null — пустая клетка до/после дней месяца. */
@@ -90,6 +109,10 @@ data class HistoryUiState(
     val selectedSessions: List<SessionUi> = emptyList(),
     val exerciseFocus: ExerciseFocusUi? = null,
     val monthSessionCount: Int = 0,
+    val listMode: Boolean = false,
+    val filterExerciseId: Long? = null,
+    val filterOptions: List<ExerciseFilterOption> = emptyList(),
+    val months: List<MonthSessionsUi> = emptyList(),
 ) {
     val monthTitle: String get() = Dates.monthTitle(month.atDay(1))
 }
@@ -101,6 +124,7 @@ class HistoryViewModel(
 
     private val month = MutableStateFlow(YearMonth.now())
     private val selectedDate = MutableStateFlow(LocalDate.now())
+    private val listOptions = MutableStateFlow(HistoryListOptions())
 
     // Раскрытие карточки живёт в UI: пересчитывать всю историю из-за одного
     // тапа не нужно, а без этого combine заново строил календарь и все карточки.
@@ -109,8 +133,9 @@ class HistoryViewModel(
         repository.exercises,
         month,
         selectedDate,
-    ) { sessions, exercises, currentMonth, selected ->
-        build(sessions, exercises, currentMonth, selected)
+        listOptions,
+    ) { sessions, exercises, currentMonth, selected, options ->
+        build(sessions, exercises, currentMonth, selected, options)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
@@ -124,6 +149,14 @@ class HistoryViewModel(
     fun previousMonth() = shiftMonth(-1)
 
     fun nextMonth() = shiftMonth(1)
+
+    fun setListMode(enabled: Boolean) {
+        listOptions.value = listOptions.value.copy(listMode = enabled)
+    }
+
+    fun setExerciseFilter(exerciseId: Long?) {
+        listOptions.value = listOptions.value.copy(exerciseId = exerciseId)
+    }
 
     /** Удаляет завершённую тренировку со всеми подходами: ошибочную запись надо уметь убрать. */
     fun deleteSession(sessionId: Long) {
@@ -151,6 +184,7 @@ class HistoryViewModel(
         exercises: List<ExerciseEntity>,
         currentMonth: YearMonth,
         selected: LocalDate,
+        options: HistoryListOptions,
     ): HistoryUiState {
         // Активная тренировка (finishedAt == null) в историю и календарь не попадает.
         val dated = sessions
@@ -164,6 +198,31 @@ class HistoryViewModel(
             .sortedBy { it.session.startedAt }
             .map { toSessionUi(it, exerciseById) }
 
+        // Режим списка: все завершённые тренировки по месяцам, с необязательным
+        // фильтром по упражнению.
+        val filtered = dated
+            .filter { (session, _) ->
+                options.exerciseId == null ||
+                    session.sets.any { it.exerciseId == options.exerciseId && it.isCompleted }
+            }
+            .sortedByDescending { it.first.session.startedAt }
+            .map { (session, date) -> toSessionUi(session, exerciseById, date) }
+        val months = filtered
+            .groupBy { YearMonth.from(it.date) }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (month, list) ->
+                MonthSessionsUi(month, Dates.monthTitle(month.atDay(1)), list)
+            }
+        val filterOptions = exercises
+            .filter { exercise ->
+                dated.any { (session, _) ->
+                    session.sets.any { it.exerciseId == exercise.id && it.isCompleted }
+                }
+            }
+            .sortedBy { it.name }
+            .map { ExerciseFilterOption(it.id, it.name) }
+
         return HistoryUiState(
             loading = false,
             month = currentMonth,
@@ -176,6 +235,10 @@ class HistoryViewModel(
                 null
             },
             monthSessionCount = dated.count { YearMonth.from(it.second) == currentMonth },
+            listMode = options.listMode,
+            filterExerciseId = options.exerciseId,
+            filterOptions = filterOptions,
+            months = months,
         )
     }
 
@@ -211,6 +274,7 @@ class HistoryViewModel(
     private fun toSessionUi(
         session: SessionWithData,
         exerciseById: Map<Long, ExerciseEntity>,
+        date: LocalDate = HistoryMapper.sessionDate(session),
     ): SessionUi {
         val orderedIds = session.orderedExercises.map { it.exerciseId }.distinct()
         val ids = orderedIds + session.sets.map { it.exerciseId }.distinct().filterNot { it in orderedIds }
@@ -236,6 +300,7 @@ class HistoryViewModel(
 
         return SessionUi(
             id = session.session.id,
+            date = date,
             title = session.session.title,
             displayTime = Dates.clockFromMillis(session.session.startedAt),
             durationMinutes = Metrics.sessionDurationMinutes(

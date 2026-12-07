@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.ExercisePhoto
@@ -280,6 +281,28 @@ fun ExerciseEditorScreen(
                                 onCheckedChange = { capable ->
                                     viewModel.update { it.copy(distanceCapable = capable) }
                                 },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Прогрессия веса", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        exercise.progression.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Progression.entries.forEach { option ->
+                            FilterChip(
+                                selected = exercise.progression == option,
+                                onClick = { viewModel.update { it.copy(progression = option) } },
+                                label = { Text(option.label) },
                             )
                         }
                     }

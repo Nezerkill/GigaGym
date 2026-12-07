@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.domain.model.ExercisePlan
 import ru.gigagym.app.domain.model.SessionResult
@@ -56,6 +57,63 @@ class WeightSuggestionEngineTest {
         assertTrue(result.reason.contains("55 кг"))
         assertTrue(result.reason.contains("12, 12, 12"))
         assertTrue(result.advice.contains("57,5"))
+    }
+
+    @Test
+    fun `линейная прогрессия прибавляет шаг после выполненной тренировки`() {
+        val history = listOf(
+            session(
+                1, "2025-12-01",
+                listOf(
+                    working(55.0, 8, RirLevel.CLOSE),
+                    working(55.0, 8, RirLevel.CLOSE),
+                    working(55.0, 8, RirLevel.CLOSE),
+                ),
+            ),
+        )
+        val result = WeightSuggestionEngine.suggest(
+            plan.copy(progression = Progression.LINEAR),
+            history,
+        )
+        assertEquals(SuggestionKind.INCREASE, result.kind)
+        assertEquals(57.5, result.weightKg!!, 0.001)
+    }
+
+    @Test
+    fun `фиксированная прогрессия не добавляет вес`() {
+        val history = listOf(
+            session(
+                1, "2025-12-01",
+                listOf(
+                    working(55.0, 12, RirLevel.WITH_RESERVE),
+                    working(55.0, 12, RirLevel.WITH_RESERVE),
+                    working(55.0, 12, RirLevel.WITH_RESERVE),
+                ),
+            ),
+        )
+        val result = WeightSuggestionEngine.suggest(
+            plan.copy(progression = Progression.FIXED),
+            history,
+        )
+        assertEquals(SuggestionKind.HOLD, result.kind)
+        assertEquals(55.0, result.weightKg!!, 0.001)
+        assertTrue(result.advice.contains("фиксированный"))
+    }
+
+    @Test
+    fun `двойная прогрессия не прибавляет вес без запаса на верхней границе`() {
+        val history = listOf(
+            session(
+                1, "2025-12-01",
+                listOf(
+                    working(55.0, 8, RirLevel.CLOSE),
+                    working(55.0, 8, RirLevel.CLOSE),
+                    working(55.0, 8, RirLevel.CLOSE),
+                ),
+            ),
+        )
+        val result = WeightSuggestionEngine.suggest(plan, history)
+        assertEquals(SuggestionKind.HOLD, result.kind)
     }
 
     @Test

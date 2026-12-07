@@ -1,5 +1,6 @@
 package ru.gigagym.app.domain
 
+import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.domain.model.SessionResult
 import ru.gigagym.app.domain.model.WorkSet
 import ru.gigagym.app.domain.model.isRepSet
@@ -18,6 +19,13 @@ data class WeeklyVolume(
     val weekStart: LocalDate,
     val volumeKg: Double,
     val sessions: Int,
+)
+
+/** Недельный объём одной группы мышц. */
+data class MuscleGroupVolume(
+    val group: MuscleGroup,
+    val volumeKg: Double,
+    val sets: Int,
 )
 
 object Metrics {
@@ -74,6 +82,31 @@ object Metrics {
                 sessions = daySessions.size,
             )
         }
+    }
+
+    /**
+     * Объём текущей недели (пн–вс) по группам мышц. [groupOf] сопоставляет
+     * упражнение группе; неизвестные упражнения пропускаются.
+     */
+    fun weeklyVolumeByMuscleGroup(
+        history: Map<Long, List<SessionResult>>,
+        groupOf: (Long) -> MuscleGroup?,
+        today: LocalDate,
+    ): List<MuscleGroupVolume> {
+        val weekStart = Schedule.weekStart(today)
+        val volume = mutableMapOf<MuscleGroup, Double>()
+        val sets = mutableMapOf<MuscleGroup, Int>()
+        history.forEach { (exerciseId, sessions) ->
+            val group = groupOf(exerciseId) ?: return@forEach
+            sessions.filter { !it.date.isBefore(weekStart) }.forEach { session ->
+                session.workingSets.filter { it.isRepSet() }.forEach { set ->
+                    volume[group] = (volume[group] ?: 0.0) + set.weightKg * set.reps
+                    sets[group] = (sets[group] ?: 0) + 1
+                }
+            }
+        }
+        return volume.map { (group, kg) -> MuscleGroupVolume(group, kg, sets[group] ?: 0) }
+            .sortedByDescending { it.volumeKg }
     }
 
     /** Сколько недель подряд есть хотя бы одна тренировка, считая текущую (или прошлую). */

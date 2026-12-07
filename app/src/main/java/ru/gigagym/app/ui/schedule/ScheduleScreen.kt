@@ -1,6 +1,7 @@
 package ru.gigagym.app.ui.schedule
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -166,6 +167,7 @@ fun ScheduleScreen(
                                 onReplace = {
                                     picker = PickerState.Replace(ui.item.id, ui.item.note)
                                 },
+                                onToggleSuperset = { viewModel.toggleSuperset(ui.item) },
                                 onDelete = { deleteItemTarget = ui },
                             )
                         }
@@ -469,6 +471,7 @@ private fun TemplateItemRow(
     onMoveDown: () -> Unit,
     onEdit: () -> Unit,
     onReplace: () -> Unit,
+    onToggleSuperset: () -> Unit,
     onDelete: () -> Unit,
 ) {
     AppCard {
@@ -491,6 +494,16 @@ private fun TemplateItemRow(
                     text = "${ui.item.sets.plural(Plurals.sets)} · ${ui.item.repMin}–${ui.item.repMax} $repUnit",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = ui.item.supersetGroup?.let {
+                        "Суперсет ${('A' + (it - 1) % 26)} · разъединить"
+                    } ?: "В суперсет",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier
+                        .clickable(onClick = onToggleSuperset)
+                        .padding(vertical = 4.dp),
                 )
             }
             IconButton(

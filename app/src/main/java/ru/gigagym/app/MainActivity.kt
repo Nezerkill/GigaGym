@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        openWorkout.value = intent?.getBooleanExtra(EXTRA_OPEN_WORKOUT, false) == true
+        openWorkout.value = takeOpenWorkout(intent)
         openStartTemplateId.value = takeStartTemplate(intent)
         openGoalId.value = takeGoalId(intent)
         val container = (application as GigaGymApp).container
@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openWorkout.value = intent.getBooleanExtra(EXTRA_OPEN_WORKOUT, false)
+        openWorkout.value = takeOpenWorkout(intent)
         openStartTemplateId.value = takeStartTemplate(intent)
         openGoalId.value = takeGoalId(intent)
     }
@@ -75,6 +75,16 @@ class MainActivity : ComponentActivity() {
      * пересоздании активити (process death, смена density/locale) сессия
      * создавалась бы заново без ведома пользователя.
      */
+    /**
+     * Открыть тренировку: по extra виджета или по ярлыку «Начать тренировку».
+     * Action снимается, чтобы пересоздание активити не открывало экран снова.
+     */
+    private fun takeOpenWorkout(intent: Intent?): Boolean {
+        val byAction = intent?.action == ACTION_START_WORKOUT
+        if (byAction) intent?.action = null
+        return byAction || intent?.getBooleanExtra(EXTRA_OPEN_WORKOUT, false) == true
+    }
+
     private fun takeStartTemplate(intent: Intent?): Long? {
         val id = intent?.getLongExtra(EXTRA_START_TEMPLATE_ID, -1L)?.takeIf { it > 0 }
         if (intent != null) intent.removeExtra(EXTRA_START_TEMPLATE_ID)
@@ -88,6 +98,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Действие ярлыка «Начать тренировку». */
+        const val ACTION_START_WORKOUT = "ru.gigagym.app.action.START_WORKOUT"
+
         /** Виджет просит открыть текущую тренировку сразу. */
         const val EXTRA_OPEN_WORKOUT = "open_workout"
 

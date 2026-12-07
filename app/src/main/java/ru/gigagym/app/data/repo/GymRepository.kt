@@ -23,7 +23,7 @@ import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.db.relation.GoalWithCriteria
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.seed.ExerciseSeed
-import ru.gigagym.app.data.seed.ProgramSeed
+import ru.gigagym.app.data.seed.SeedProgram
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.domain.Deload
 import ru.gigagym.app.domain.Schedule
@@ -250,7 +250,7 @@ class GymRepository(
             notifyChanged()
         }
 
-    /** Первый запуск: база из 50 упражнений. Повторно не выполняется. */
+    /** Первый запуск: стартовая база упражнений. Повторно не выполняется. */
     suspend fun ensureCatalogSeeded(): Int = seedMutex.withLock {
         if (exerciseDao.count() > 0) return@withLock 0
         val now = System.currentTimeMillis()
@@ -275,17 +275,17 @@ class GymRepository(
     }
 
     /**
-     * Стартовая программа из ТЗ: три тренировки на выбранные дни недели.
+     * Раскладывает выбранную программу по дням недели.
      * Если пользователь выбрал больше дней — лишние остаются пустыми шаблонами.
      */
-    suspend fun applyStarterProgram(trainingDays: List<Int>): Unit = db.withTransaction {
+    suspend fun applyProgram(program: SeedProgram, trainingDays: List<Int>): Unit = db.withTransaction {
         val existing = templateDao.templatesOnce()
         existing.forEach { templateDao.deleteTemplate(it.id) }
 
         val exercises = exerciseDao.allOnce().associateBy { it.name }
         val orderedDays = trainingDays.distinct().sorted()
 
-        ProgramSeed.days.forEachIndexed { index, day ->
+        program.days.forEachIndexed { index, day ->
             val dayOfWeek = orderedDays.getOrNull(index)
             val templateId = templateDao.upsertTemplate(
                 WorkoutTemplateEntity(
@@ -310,12 +310,12 @@ class GymRepository(
                 )
             }
         }
-        orderedDays.drop(ProgramSeed.days.size).forEachIndexed { extraIndex, dayOfWeek ->
+        orderedDays.drop(program.days.size).forEachIndexed { extraIndex, dayOfWeek ->
             templateDao.upsertTemplate(
                 WorkoutTemplateEntity(
-                    name = "Тренировка ${ProgramSeed.days.size + extraIndex + 1}",
+                    name = "Тренировка ${program.days.size + extraIndex + 1}",
                     dayOfWeek = dayOfWeek,
-                    sortOrder = ProgramSeed.days.size + extraIndex,
+                    sortOrder = program.days.size + extraIndex,
                 ),
             )
         }

@@ -41,7 +41,7 @@ import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
         GoalTestEntity::class,
         GoalStatusHistoryEntity::class,
     ],
-    version = 4,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

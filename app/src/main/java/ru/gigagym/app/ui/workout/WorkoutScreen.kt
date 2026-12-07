@@ -648,6 +648,13 @@ private fun WorkoutExerciseCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (item.supersetGroup != null) {
+                    Text(
+                        "Суперсет ${('A' + (item.supersetGroup - 1) % 26)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
                 Text(
                     "${item.plannedSets.plural(Plurals.sets)} · ${item.repMin}–${item.repMax} " +
                         if (timed) "с" else "повт.",

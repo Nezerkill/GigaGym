@@ -22,6 +22,7 @@ import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.media.PhotoStore
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.domain.PainTracking
 import ru.gigagym.app.domain.goals.GoalAggregation
@@ -56,6 +57,7 @@ data class ExerciseDto(
     val isArchived: Boolean = false,
     val createdAt: Long = 0,
     val distanceCapable: Boolean = false,
+    val progression: String = "DOUBLE",
 )
 
 @Serializable
@@ -130,6 +132,9 @@ data class SetDto(
 @Serializable
 data class BodyWeightDto(val id: Long, val epochDay: Long, val kg: Double)
 
+/** Виды кардио, которые понимает интерфейс и импорт. */
+val CARDIO_TYPES = listOf("RUN", "WALK", "BIKE", "ROW", "OTHER")
+
 @Serializable
 data class CardioDto(
     val id: Long,
@@ -138,6 +143,7 @@ data class CardioDto(
     val durationSec: Int,
     val avgPulse: Int? = null,
     val note: String = "",
+    val type: String = "RUN",
 )
 
 @Serializable
@@ -296,6 +302,7 @@ class BackupManager(
                     isArchived = it.isArchived,
                     createdAt = it.createdAt,
                     distanceCapable = it.distanceCapable,
+                    progression = it.progression.name,
                 )
             },
             templates = templates.map {
@@ -356,7 +363,7 @@ class BackupManager(
                 BodyWeightDto(it.id, it.epochDay, it.kg)
             },
             cardio = db.metricsDao().cardioOnce().map {
-                CardioDto(it.id, it.epochDay, it.distanceKm, it.durationSec, it.avgPulse, it.note)
+                CardioDto(it.id, it.epochDay, it.distanceKm, it.durationSec, it.avgPulse, it.note, it.type)
             },
             painMarks = db.exerciseDao().painMarksOnce().map {
                 PainMarkDto(it.id, it.exerciseId, it.epochDay, it.zone, it.createdAt)
@@ -445,6 +452,8 @@ class BackupManager(
                 isArchived = dto.isArchived,
                 createdAt = dto.createdAt,
                 distanceCapable = dto.distanceCapable,
+                progression = runCatching { Progression.valueOf(dto.progression) }
+                    .getOrDefault(Progression.DOUBLE),
             )
         }
         val templates = payload.templates.map {
@@ -517,7 +526,15 @@ class BackupManager(
             }
         val weights = payload.bodyWeights.map { BodyWeightEntity(it.id, it.epochDay, it.kg.coerceIn(20.0, 400.0)) }
         val cardio = payload.cardio.map {
-            CardioLogEntity(it.id, it.epochDay, it.distanceKm.coerceIn(0.0, 1000.0), it.durationSec.coerceIn(0, 86400), it.avgPulse, it.note)
+            CardioLogEntity(
+                id = it.id,
+                epochDay = it.epochDay,
+                distanceKm = it.distanceKm.coerceIn(0.0, 1000.0),
+                durationSec = it.durationSec.coerceIn(0, 86400),
+                avgPulse = it.avgPulse,
+                note = it.note,
+                type = it.type.takeIf { type -> type in CARDIO_TYPES } ?: "RUN",
+            )
         }
         val painMarks = payload.painMarks
             .filter { it.exerciseId in exerciseIds && PainTracking.parseZone(it.zone) != null }

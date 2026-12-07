@@ -1,5 +1,6 @@
 package ru.gigagym.app.ui.progress
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,10 +43,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.data.backup.CARDIO_TYPES
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.domain.Metrics
+import ru.gigagym.app.domain.MuscleGroupVolume
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BarChart
@@ -57,6 +62,7 @@ import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.StatTile
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.ConfirmDialog
+import ru.gigagym.app.ui.util.DateField
 import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
@@ -74,10 +80,12 @@ fun ProgressScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showWeightDialog by remember { mutableStateOf(false) }
+    var weightToEdit by remember { mutableStateOf<BodyWeightEntity?>(null) }
     var measurementToEdit by remember { mutableStateOf<BodyMeasurementEntity?>(null) }
     var showMeasurementDialog by remember { mutableStateOf(false) }
     var measurementToDelete by remember { mutableStateOf<BodyMeasurementEntity?>(null) }
     var showCardioDialog by remember { mutableStateOf(false) }
+    var cardioToEdit by remember { mutableStateOf<CardioLogEntity?>(null) }
     var weightToDelete by remember { mutableStateOf<BodyWeightEntity?>(null) }
     var cardioToDelete by remember { mutableStateOf<CardioLogEntity?>(null) }
     var showAllRecords by remember { mutableStateOf(false) }
@@ -138,7 +146,8 @@ fun ProgressScreen(
             item {
                 BodyWeightCard(
                     state = state,
-                    onAdd = { showWeightDialog = true },
+                    onAdd = { weightToEdit = null; showWeightDialog = true },
+                    onEdit = { weightToEdit = it; showWeightDialog = true },
                     onDelete = { weightToDelete = it },
                 )
             }
@@ -156,11 +165,14 @@ fun ProgressScreen(
             item { SectionTitle("Объём по неделям") }
             item { WeeklyVolumeCard(state) }
 
+            item { SectionTitle("Объём по группам мышц") }
+            item { MuscleGroupVolumeCard(state.muscleVolume) }
+
             item { SectionTitle("Кардио") }
             item {
                 BigButton(
                     text = "Добавить кардио",
-                    onClick = { showCardioDialog = true },
+                    onClick = { cardioToEdit = null; showCardioDialog = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
@@ -175,21 +187,24 @@ fun ProgressScreen(
                 }
             } else {
                 items(state.cardio, key = { "cardio-${it.id}" }) { log ->
-                    CardioCard(log = log, onDelete = { cardioToDelete = log })
+                    CardioCard(
+                        log = log,
+                        onEdit = { cardioToEdit = log; showCardioDialog = true },
+                        onDelete = { cardioToDelete = log },
+                    )
                 }
             }
         }
     }
 
     if (showWeightDialog) {
-        numberInputDialog(
-            title = "Записать вес",
-            initial = state.currentWeightKg,
-            unit = "Вес, кг",
+        BodyWeightDialog(
+            editing = weightToEdit,
+            fallbackKg = state.currentWeightKg,
             onDismiss = { showWeightDialog = false },
-            onConfirm = { kg ->
+            onConfirm = { date, kg ->
+                viewModel.saveBodyWeight(date, kg, weightToEdit)
                 showWeightDialog = false
-                viewModel.addBodyWeight(kg)
             },
         )
     }
@@ -207,10 +222,11 @@ fun ProgressScreen(
 
     if (showCardioDialog) {
         CardioDialog(
+            editing = cardioToEdit,
             onDismiss = { showCardioDialog = false },
-            onConfirm = { distanceKm, durationSec, pulse, note ->
+            onConfirm = { type, date, distanceKm, durationSec, pulse, note ->
                 showCardioDialog = false
-                viewModel.addCardio(distanceKm, durationSec, pulse, note)
+                viewModel.saveCardio(type, date, distanceKm, durationSec, pulse, note, cardioToEdit)
             },
         )
     }
@@ -357,6 +373,7 @@ private fun RecordCard(record: RecordUi) {
 private fun BodyWeightCard(
     state: ProgressUiState,
     onAdd: () -> Unit,
+    onEdit: (BodyWeightEntity) -> Unit,
     onDelete: (BodyWeightEntity) -> Unit,
 ) {
     AppCard {
@@ -431,7 +448,9 @@ private fun BodyWeightCard(
             val recent = remember(state.weights) { state.weights.takeLast(5).asReversed() }
             recent.forEach { weight ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onEdit(weight) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -535,16 +554,15 @@ private fun BodyMeasurementDialog(
     onConfirm: (String, LocalDate, Double) -> Unit,
 ) {
     var type by remember(measurement) { mutableStateOf(measurement?.type ?: "CHEST") }
-    var dateText by remember(measurement) {
-        mutableStateOf(measurement?.let { LocalDate.ofEpochDay(it.epochDay).toString() } ?: LocalDate.now().toString())
+    var date by remember(measurement) {
+        mutableStateOf(measurement?.let { LocalDate.ofEpochDay(it.epochDay) } ?: LocalDate.now())
     }
     var valueText by remember(measurement) {
         mutableStateOf(measurement?.centimeters?.format().orEmpty())
     }
-    val date = runCatching { LocalDate.parse(dateText) }.getOrNull()
     val centimeters = valueText.replace(',', '.').toDoubleOrNull()
     val valid = type in setOf("CHEST", "WAIST", "ARM") &&
-        date != null && centimeters != null && centimeters.isFinite() && centimeters > 0.0
+        centimeters != null && centimeters.isFinite() && centimeters > 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -562,13 +580,7 @@ private fun BodyMeasurementDialog(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = dateText,
-                    onValueChange = { dateText = it.take(10) },
-                    label = { Text("Дата (ГГГГ-ММ-ДД)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                DateField(label = "Дата", date = date, onChange = { date = it })
                 OutlinedTextField(
                     value = valueText,
                     onValueChange = { valueText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8) },
@@ -582,7 +594,7 @@ private fun BodyMeasurementDialog(
         confirmButton = {
             TextButton(
                 enabled = valid,
-                onClick = { onConfirm(type, date ?: return@TextButton, centimeters ?: return@TextButton) },
+                onClick = { onConfirm(type, date, centimeters ?: return@TextButton) },
             ) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
@@ -614,12 +626,55 @@ private fun WeeklyVolumeCard(state: ProgressUiState) {
 }
 
 @Composable
-private fun CardioCard(log: CardioLogEntity, onDelete: () -> Unit) {
+private fun MuscleGroupVolumeCard(volumes: List<MuscleGroupVolume>) {
+    AppCard {
+        Text(
+            text = "Текущая неделя",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Spacer(Modifier.height(4.dp))
+        if (volumes.isEmpty()) {
+            Text(
+                text = "На этой неделе ещё нет рабочих подходов.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            volumes.forEach { entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.group.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${entry.sets.plural(Plurals.sets)} · ${entry.volumeKg.roundToInt()} кг",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardioCard(log: CardioLogEntity, onEdit: () -> Unit, onDelete: () -> Unit) {
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clickable(onClick = onEdit),
+            ) {
                 Text(
-                    text = Dates.shortWithYear(LocalDate.ofEpochDay(log.epochDay)),
+                    text = "${cardioTypeName(log.type)} · " +
+                        Dates.shortWithYear(LocalDate.ofEpochDay(log.epochDay)),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -664,14 +719,30 @@ private fun CardioCard(log: CardioLogEntity, onDelete: () -> Unit) {
 
 @Composable
 private fun CardioDialog(
+    editing: CardioLogEntity?,
     onDismiss: () -> Unit,
-    onConfirm: (distanceKm: Double, durationSec: Int, pulse: Int?, note: String) -> Unit,
+    onConfirm: (
+        type: String,
+        date: LocalDate,
+        distanceKm: Double,
+        durationSec: Int,
+        pulse: Int?,
+        note: String,
+    ) -> Unit,
 ) {
-    var distance by remember { mutableStateOf("") }
-    var minutes by remember { mutableStateOf("") }
-    var seconds by remember { mutableStateOf("") }
-    var pulse by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var type by remember(editing) { mutableStateOf(editing?.type ?: "RUN") }
+    var date by remember(editing) {
+        mutableStateOf(editing?.let { LocalDate.ofEpochDay(it.epochDay) } ?: LocalDate.now())
+    }
+    var distance by remember(editing) { mutableStateOf(editing?.distanceKm?.format().orEmpty()) }
+    var minutes by remember(editing) {
+        mutableStateOf(editing?.let { (it.durationSec / 60).toString() }.orEmpty())
+    }
+    var seconds by remember(editing) {
+        mutableStateOf(editing?.let { (it.durationSec % 60).toString().padStart(2, '0') }.orEmpty())
+    }
+    var pulse by remember(editing) { mutableStateOf(editing?.avgPulse?.toString().orEmpty()) }
+    var note by remember(editing) { mutableStateOf(editing?.note.orEmpty()) }
 
     val distanceValue = distance.replace(',', '.').toDoubleOrNull()
     val minutesValue = minutes.toIntOrNull() ?: 0
@@ -683,12 +754,25 @@ private fun CardioDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Добавить кардио") },
+        title = { Text(if (editing == null) "Добавить кардио" else "Изменить кардио") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    CARDIO_TYPES.forEach { option ->
+                        FilterChip(
+                            selected = type == option,
+                            onClick = { type = option },
+                            label = { Text(cardioTypeName(option)) },
+                        )
+                    }
+                }
+                DateField(label = "Дата", date = date, onChange = { date = it })
                 OutlinedTextField(
                     value = distance,
                     onValueChange = { value ->
@@ -740,6 +824,8 @@ private fun CardioDialog(
                 enabled = valid,
                 onClick = {
                     onConfirm(
+                        type,
+                        date,
                         distanceValue ?: return@TextButton,
                         durationSec,
                         pulse.toIntOrNull()?.takeIf { it > 0 },
@@ -752,6 +838,61 @@ private fun CardioDialog(
             TextButton(onClick = onDismiss) { Text("Отмена") }
         },
     )
+}
+
+/** Вес можно записать на любую дату и потом изменить. */
+@Composable
+private fun BodyWeightDialog(
+    editing: BodyWeightEntity?,
+    fallbackKg: Double?,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate, Double) -> Unit,
+) {
+    var date by remember(editing) {
+        mutableStateOf(editing?.let { LocalDate.ofEpochDay(it.epochDay) } ?: LocalDate.now())
+    }
+    var value by remember(editing) {
+        mutableStateOf((editing?.kg ?: fallbackKg)?.format().orEmpty())
+    }
+    val kg = value.replace(',', '.').toDoubleOrNull()
+    val valid = kg != null && kg.isFinite() && kg > 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (editing == null) "Записать вес" else "Изменить вес") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DateField(label = "Дата", date = date, onChange = { date = it })
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {
+                        value = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6)
+                    },
+                    label = { Text("Вес, кг") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { onConfirm(date, kg ?: return@TextButton) },
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+private fun cardioTypeName(type: String): String = when (type) {
+    "RUN" -> "Бег"
+    "WALK" -> "Ходьба"
+    "BIKE" -> "Вело"
+    "ROW" -> "Гребля"
+    else -> "Другое"
 }
 
 private fun signedKg(value: Double): String {

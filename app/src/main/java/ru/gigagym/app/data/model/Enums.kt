@@ -34,6 +34,13 @@ enum class RirLevel(val label: String, val shortLabel: String) {
     FAILURE("До отказа", "отказ"),
 }
 
+/** Как подсказка веса прогрессирует упражнение. */
+enum class Progression(val label: String, val hint: String) {
+    DOUBLE("Двойная", "Сначала повторы до верха диапазона, затем вес"),
+    LINEAR("Линейная", "Прибавлять вес каждую тренировку"),
+    FIXED("Фиксированный вес", "Не менять вес автоматически"),
+}
+
 @Serializable
 enum class ThemeMode(val label: String) {
     SYSTEM("Как в системе"),

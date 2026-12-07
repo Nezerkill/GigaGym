@@ -34,6 +34,8 @@ data class SettingsState(
     val lastAutoBackupEpochDay: Long = 0L,
     /** Блины, которые есть в зале: калькулятор подбирает только из них. */
     val plateWeightsKg: Set<Double> = setOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25),
+    /** Выгружать завершённую тренировку в Health Connect автоматически. */
+    val healthAutoExport: Boolean = false,
 ) {
     val programStart: LocalDate
         get() = if (programStartEpochDay > 0) LocalDate.ofEpochDay(programStartEpochDay) else LocalDate.now()

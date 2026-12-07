@@ -139,4 +139,12 @@ object MigrationSql {
         "CREATE INDEX IF NOT EXISTS `index_goal_status_history_goalId_status_epochDay` " +
             "ON `goal_status_history` (`goalId`, `status`, `epochDay`)",
     )
+
+    val V4_TO_V5: List<String> = listOf(
+        "ALTER TABLE `cardio_logs` ADD COLUMN `type` TEXT NOT NULL DEFAULT 'RUN'",
+    )
+
+    val V5_TO_V6: List<String> = listOf(
+        "ALTER TABLE `exercises` ADD COLUMN `progression` TEXT NOT NULL DEFAULT 'DOUBLE'",
+    )
 }

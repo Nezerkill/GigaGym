@@ -66,6 +66,13 @@ class HealthConnectExporter(
         return client().permissionController.getGrantedPermissions()
     }
 
+    /** Автовыгрузка после тренировки: тихо пропускает, если разрешения нет. */
+    suspend fun exportIfGranted(): Boolean {
+        val granted = runCatching { grantedPermissions() }.getOrDefault(emptySet())
+        if (!permissions.all { it in granted }) return false
+        return runCatching { export() }.isSuccess
+    }
+
     suspend fun export(): HealthExportResult {
         val client = client()
         val device = Device(

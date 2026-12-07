@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 import ru.gigagym.app.R
 import ru.gigagym.app.data.backup.BackupManager
 import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.data.seed.ProgramSeed
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.ui.components.AppCard
@@ -62,6 +63,7 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var days by remember { mutableStateOf(setOf(2, 4, 6)) }
+    var programId by remember { mutableStateOf(ProgramSeed.starter.id) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -109,7 +111,7 @@ fun OnboardingScreen(
             runCatching {
                 repository.ensureCatalogSeeded()
                 if (starter) {
-                    repository.applyStarterProgram(days.toList().sorted())
+                    repository.applyProgram(ProgramSeed.byId(programId), days.toList().sorted())
                 } else {
                     repository.createEmptyTemplates(days.toList().sorted())
                 }
@@ -214,26 +216,45 @@ fun OnboardingScreen(
             )
 
             Spacer(Modifier.height(24.dp))
-            AppCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                Text(
-                    "Стартовая программа",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Ноги + жимы, тяги + переноски и облегчённое всё тело — с рабочими весами из ТЗ.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Spacer(Modifier.height(12.dp))
-                BigButton(
-                    text = if (busy) "Готовлю…" else "Загрузить программу",
-                    onClick = { complete(true) },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            SectionTitle("Программа")
+            ProgramSeed.all.forEach { program ->
+                val selected = program.id == programId
+                AppCard(
+                    onClick = { programId = program.id },
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                ) {
+                    Text(
+                        program.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        program.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
             }
+            BigButton(
+                text = if (busy) "Готовлю…" else "Загрузить программу",
+                onClick = { complete(true) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             Spacer(Modifier.height(12.dp))
             QuietButton(

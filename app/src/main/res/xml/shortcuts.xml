@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_dumbbell"
+        android:shortcutId="start_workout"
+        android:shortcutLongLabel="@string/shortcut_start_workout_long"
+        android:shortcutShortLabel="@string/shortcut_start_workout">
+        <intent
+            android:action="ru.gigagym.app.action.START_WORKOUT"
+            android:targetClass="ru.gigagym.app.MainActivity"
+            android:targetPackage="ru.gigagym.app" />
+    </shortcut>
+</shortcuts>

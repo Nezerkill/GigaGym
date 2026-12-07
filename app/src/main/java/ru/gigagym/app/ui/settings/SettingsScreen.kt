@@ -382,6 +382,22 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(8.dp))
+                            SwitchRow(
+                                title = "Выгружать после тренировки",
+                                subtitle = if (health.granted) {
+                                    "Автоматически в Health Connect"
+                                } else {
+                                    "Потребуется разрешение на запись"
+                                },
+                                checked = state.healthAutoExport,
+                                onCheckedChange = { checked ->
+                                    viewModel.setHealthAutoExport(checked)
+                                    if (checked && !health.granted) {
+                                        healthPermissions.launch(viewModel.healthPermissions)
+                                    }
+                                },
+                            )
                             Spacer(Modifier.height(12.dp))
                             BigButton(
                                 text = when {

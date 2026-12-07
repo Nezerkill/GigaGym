@@ -1,5 +1,6 @@
 package ru.gigagym.app.domain.model
 
+import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
 import java.time.LocalDate
 
@@ -39,4 +40,5 @@ data class ExercisePlan(
     val stepKg: Double,
     val plannedSets: Int = 3,
     val isTimed: Boolean = false,
+    val progression: Progression = Progression.DOUBLE,
 )

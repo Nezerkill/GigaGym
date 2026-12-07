@@ -175,6 +175,45 @@ class MigrationTest {
         assertSchemaMatches(schema(4))
     }
 
+    @Test
+    fun `миграция 4 в 5 добавляет тип кардио`() {
+        createSchema(schema(4))
+        exec(
+            """
+            INSERT INTO cardio_logs (id, epochDay, distanceKm, durationSec, avgPulse, note)
+            VALUES (1, 100, 5.5, 1800, 140, 'утро')
+            """.trimIndent(),
+        )
+
+        MigrationSql.V4_TO_V5.forEach(::exec)
+
+        assertEquals("RUN", text("SELECT type FROM cardio_logs WHERE id = 1"))
+        assertEquals("5.5", text("SELECT distanceKm FROM cardio_logs WHERE id = 1"))
+        assertEquals("1800", text("SELECT durationSec FROM cardio_logs WHERE id = 1"))
+        assertSchemaMatches(schema(5))
+    }
+
+    @Test
+    fun `миграция 5 в 6 добавляет схему прогрессии`() {
+        createSchema(schema(5))
+        exec(
+            """
+            INSERT INTO exercises
+                (id, name, muscleGroup, equipment, weightStepKg, repMin, repMax, restSeconds,
+                 instructions, machinePhotoPath, techniquePhotoPath, isCustom, barWeightKg,
+                 isTimed, isArchived, createdAt, distanceCapable)
+            VALUES
+                (1, 'Присед', 'LEGS', 'BARBELL', 1.25, 5, 8, 150, 'Садись', NULL, NULL,
+                 0, NULL, 0, 0, 0, 0)
+            """.trimIndent(),
+        )
+
+        MigrationSql.V5_TO_V6.forEach(::exec)
+
+        assertEquals("DOUBLE", text("SELECT progression FROM exercises WHERE id = 1"))
+        assertSchemaMatches(schema(6))
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun migrationV3ToV4(): List<String> {
         val field = MigrationSql::class.java.getDeclaredField("V3_TO_V4")

@@ -145,6 +145,29 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
         }
     }
 
+    /**
+     * Объединяет упражнение с соседним в суперсет или разъединяет всю группу.
+     * Группа — просто номер: упражнения с одинаковым номером идут подряд.
+     */
+    fun toggleSuperset(item: TemplateExerciseEntity) {
+        viewModelScope.launch {
+            val items = repository.template(item.templateId)?.sortedItems.orEmpty()
+            val current = item.supersetGroup
+            if (current != null) {
+                items.filter { it.supersetGroup == current }
+                    .forEach { repository.updateTemplateItem(it.copy(supersetGroup = null)) }
+                return@launch
+            }
+            val index = items.indexOfFirst { it.id == item.id }
+            if (index < 0) return@launch
+            val neighbor = items.getOrNull(index + 1) ?: items.getOrNull(index - 1) ?: return@launch
+            val group = neighbor.supersetGroup
+                ?: ((items.mapNotNull { it.supersetGroup }.maxOrNull() ?: 0) + 1)
+            repository.updateTemplateItem(item.copy(supersetGroup = group))
+            repository.updateTemplateItem(neighbor.copy(supersetGroup = group))
+        }
+    }
+
     fun replaceExercise(itemId: Long, exerciseId: Long, note: String) {
         viewModelScope.launch {
             repository.replaceTemplateExercise(itemId, exerciseId, note)

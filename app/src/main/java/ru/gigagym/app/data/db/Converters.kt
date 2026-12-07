@@ -3,6 +3,7 @@ package ru.gigagym.app.data.db
 import androidx.room.TypeConverter
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
 
 class Converters {
@@ -19,6 +20,13 @@ class Converters {
     @TypeConverter
     fun stringToEquipment(value: String): Equipment =
         Equipment.entries.firstOrNull { it.name == value } ?: Equipment.OTHER
+
+    @TypeConverter
+    fun progressionToString(value: Progression): String = value.name
+
+    @TypeConverter
+    fun stringToProgression(value: String): Progression =
+        Progression.entries.firstOrNull { it.name == value } ?: Progression.DOUBLE
 
     @TypeConverter
     fun rirToString(value: RirLevel?): String? = value?.name

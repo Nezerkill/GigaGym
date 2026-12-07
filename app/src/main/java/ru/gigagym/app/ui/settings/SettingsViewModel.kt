@@ -116,6 +116,9 @@ class SettingsViewModel(
     fun setPlateWeights(weights: Set<Double>) =
         settings.update { it.copy(plateWeightsKg = weights.filter { w -> w in 0.25..50.0 }.toSet()) }
 
+    fun setHealthAutoExport(value: Boolean) =
+        settings.update { it.copy(healthAutoExport = value) }
+
     // ----------------------------------------------------------- напоминания
 
     fun setRemindersEnabled(value: Boolean) {

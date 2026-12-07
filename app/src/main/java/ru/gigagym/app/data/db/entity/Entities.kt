@@ -3,6 +3,7 @@ package ru.gigagym.app.data.db.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import ru.gigagym.app.data.model.Progression
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import ru.gigagym.app.data.model.Equipment
@@ -31,6 +32,7 @@ data class ExerciseEntity(
     @ColumnInfo(defaultValue = "0") val isArchived: Boolean = false,
     @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val distanceCapable: Boolean = false,
+    @ColumnInfo(defaultValue = "'DOUBLE'") val progression: Progression = Progression.DOUBLE,
 )
 
 @Entity(tableName = "workout_templates")
@@ -308,4 +310,6 @@ data class CardioLogEntity(
     val durationSec: Int,
     val avgPulse: Int? = null,
     val note: String = "",
+    /** Вид кардио: RUN, WALK, BIKE, ROW, OTHER. */
+    @ColumnInfo(defaultValue = "'RUN'") val type: String = "RUN",
 )

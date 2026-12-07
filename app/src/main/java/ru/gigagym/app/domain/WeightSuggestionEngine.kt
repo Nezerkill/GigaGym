@@ -1,5 +1,6 @@
 package ru.gigagym.app.domain
 
+import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.domain.model.ExercisePlan
 import ru.gigagym.app.domain.model.SessionResult
@@ -89,6 +90,13 @@ object WeightSuggestionEngine {
 
         val effectiveWeight = deloadFactor?.let { roundToStep(lastWeight * it, plan.stepKg) }
 
+        // Линейная схема прибавляет шаг после выполненной тренировки, фиксированная
+        // не прибавляет никогда; двойная остаётся по умолчанию.
+        val linearReady = plan.progression == Progression.LINEAR &&
+            !thisFail && lastSets.size >= plan.plannedSets
+        val canIncrease = plan.progression != Progression.FIXED &&
+            ((allAtTop && anyReserve) || linearReady)
+
         return when {
             effectiveWeight != null -> WeightSuggestion(
                 weightKg = effectiveWeight,
@@ -126,7 +134,7 @@ object WeightSuggestionEngine {
                 lastSessionDate = last.date,
             )
 
-            allAtTop && anyReserve -> WeightSuggestion(
+            canIncrease -> WeightSuggestion(
                 weightKg = if (plan.isTimed) lastWeight else lastWeight + plan.stepKg,
                 kind = SuggestionKind.INCREASE,
                 reason = lastLine,
@@ -146,10 +154,14 @@ object WeightSuggestionEngine {
                 weightKg = lastWeight,
                 kind = SuggestionKind.HOLD,
                 reason = lastLine,
-                advice = if (plan.isTimed) {
-                    "Попробуй продержаться до ${plan.repMax} с."
-                } else {
-                    "Оставь ${lastWeight.format()} кг и добери до ${plan.repMax} повторов."
+                advice = when {
+                    plan.progression == Progression.FIXED -> if (plan.isTimed) {
+                        "Вес фиксированный: увеличь его сам, когда время станет лёгким."
+                    } else {
+                        "Вес фиксированный: увеличь его сам, когда ${plan.repMax} повторов станут лёгкими."
+                    }
+                    plan.isTimed -> "Попробуй продержаться до ${plan.repMax} с."
+                    else -> "Оставь ${lastWeight.format()} кг и добери до ${plan.repMax} повторов."
                 },
                 targetReps = plan.repMin..plan.repMax,
                 lastWeightKg = lastWeight,
