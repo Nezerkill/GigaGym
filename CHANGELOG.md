@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.1] - 2026-12-07
+
+### Исправлено
+- Голова на карточке «Мышцы» теперь видна всегда: раньше нейтральные части
+  (голова, волосы, шея) рисовались только при выбранной группе мышц, потому что
+  сравнение с пустым выбором отбрасывало их. Базовый слой и слой подсветки
+  вынесены в `baseParts`/`highlightedParts`, добавлен регрессионный тест.
+
+### Проверки
+- `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 228 тестов
+  в 32 классах, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
+  release-APK собраны, release подписан локальным debug-keystore
+  (`apksigner verify`), `versionCode 5`, `versionName 1.3.1`.
+
 ## [1.3.0] - 2026-12-07
 
 ### Изменено

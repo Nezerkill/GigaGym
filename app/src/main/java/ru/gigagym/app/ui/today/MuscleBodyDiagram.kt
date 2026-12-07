@@ -49,11 +49,23 @@ import kotlin.math.roundToInt
 
 enum class BodySide { FRONT, BACK }
 
-private data class ParsedPart(
+internal data class ParsedPart(
     val slug: String,
     val group: MuscleGroup?,
     val paths: List<Path>,
 )
+
+/**
+ * Части, которые рисуются базовым цветом. Нейтральные части (голова, волосы,
+ * шея) не принадлежат группе и должны быть видны всегда, в том числе когда
+ * ничего не выбрано; части выбранной группы рисуются поверх подсветкой.
+ */
+internal fun baseParts(parts: List<ParsedPart>, selected: MuscleGroup?): List<ParsedPart> =
+    parts.filter { it.group == null || it.group != selected }
+
+/** Части выбранной группы для подсветки; пусто, если выбор отсутствует. */
+internal fun highlightedParts(parts: List<ParsedPart>, selected: MuscleGroup?): List<ParsedPart> =
+    if (selected == null) emptyList() else parts.filter { it.group == selected }
 
 private val frontParts: List<ParsedPart> by lazy { parseParts(MuscleBodyPaths.front) }
 private val backParts: List<ParsedPart> by lazy { parseParts(MuscleBodyPaths.back) }
@@ -195,15 +207,11 @@ private fun DrawScope.drawFigure(
         canvas.save()
         canvas.translate(transform.dx, transform.dy)
         canvas.scale(transform.scale, transform.scale)
-        parts.forEach { part ->
-            if (part.group != selected) {
-                drawPart(part, if (part.slug == "hair") hairFill else bodyFill, separation, strokeWidth)
-            }
+        baseParts(parts, selected).forEach { part ->
+            drawPart(part, if (part.slug == "hair") hairFill else bodyFill, separation, strokeWidth)
         }
-        if (selected != null) {
-            parts.forEach { part ->
-                if (part.group == selected) drawPart(part, highlightFill, separation, strokeWidth)
-            }
+        highlightedParts(parts, selected).forEach { part ->
+            drawPart(part, highlightFill, separation, strokeWidth)
         }
         canvas.restore()
     }

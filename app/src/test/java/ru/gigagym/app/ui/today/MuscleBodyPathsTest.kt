@@ -103,6 +103,21 @@ class MuscleBodyPathsTest {
     }
 
     @Test
+    fun neutralHeadStaysVisibleWithoutSelection() {
+        val head = ParsedPart("head", null, emptyList())
+        val chest = ParsedPart("chest", MuscleGroup.CHEST, emptyList())
+        val parts = listOf(head, chest)
+
+        // Без выбора видны все части, подсветки нет.
+        assertEquals(parts, baseParts(parts, null))
+        assertEquals(emptyList<ParsedPart>(), highlightedParts(parts, null))
+
+        // С выбранной группой нейтральная голова остаётся, грудь уходит в подсветку.
+        assertEquals(listOf(head), baseParts(parts, MuscleGroup.CHEST))
+        assertEquals(listOf(chest), highlightedParts(parts, MuscleGroup.CHEST))
+    }
+
+    @Test
     fun hitMaskMapsPixelAndNearbyTapToGroup() {
         val mask = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
         val code = MuscleGroup.LEGS.ordinal + 1
