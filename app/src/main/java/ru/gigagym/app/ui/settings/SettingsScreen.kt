@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,7 +68,7 @@ import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
 
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val health by viewModel.healthState.collectAsStateWithLifecycle()
@@ -78,6 +79,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     var editRest by remember { mutableStateOf(false) }
     var editStep by remember { mutableStateOf(false) }
     var editWeeks by remember { mutableStateOf(false) }
+    var editPlates by remember { mutableStateOf(false) }
     var editTime by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -193,6 +195,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         value = "${state.defaultStepKg.format()} кг",
                         onClick = { editStep = true },
                     )
+                    ValueRow(
+                        title = "Блины в зале",
+                        value = state.plateWeightsKg.sortedDescending()
+                            .joinToString(" · ") { it.format() },
+                        onClick = { editPlates = true },
+                    )
                     Text(
                         "У существующих упражнений отдых и шаг задаются в карточке. Шаг применяется в подсказке веса.",
                         style = MaterialTheme.typography.bodySmall,
@@ -215,17 +223,36 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         (1..7).forEach { day ->
-                            FilterChip(
-                                selected = day in state.reminderDays,
+                            val selected = day in state.reminderDays
+                            Surface(
                                 onClick = { viewModel.toggleReminderDay(day) },
-                                label = { Text(Schedule.dayShortName(day)) },
-                            )
+                                shape = MaterialTheme.shapes.small,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        Schedule.dayShortName(day),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                     ValueRow(
@@ -498,6 +525,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             },
         )
     }
+    if (editPlates) {
+        PlateWeightsDialog(
+            initial = state.plateWeightsKg,
+            onDismiss = { editPlates = false },
+            onConfirm = { weights ->
+                editPlates = false
+                viewModel.setPlateWeights(weights)
+            },
+        )
+    }
     if (editTime) {
         ReminderTimeDialog(
             hour = state.reminderHour,
@@ -724,6 +761,54 @@ private fun ReminderTimeDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(picker.hour, picker.minute) }) { Text("Готово") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+private val PLATE_OPTIONS = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25, 0.5, 0.25)
+
+@Composable
+private fun PlateWeightsDialog(
+    initial: Set<Double>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<Double>) -> Unit,
+) {
+    var weights by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Блины в зале") },
+        text = {
+            Column {
+                Text(
+                    "Калькулятор подберёт только отмеченные блины.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                (PLATE_OPTIONS + initial).distinct().sortedDescending().chunked(5).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { plate ->
+                            FilterChip(
+                                selected = plate in weights,
+                                onClick = {
+                                    weights = if (plate in weights) weights - plate else weights + plate
+                                },
+                                label = { Text(plate.format()) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(weights) },
+                enabled = weights.isNotEmpty(),
+            ) { Text("Сохранить") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }

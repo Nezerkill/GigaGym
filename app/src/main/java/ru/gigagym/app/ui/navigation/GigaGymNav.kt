@@ -192,6 +192,7 @@ fun GigaGymNav(
                 OnboardingScreen(
                     settings = container.settings,
                     repository = container.repository,
+                    backup = container.backup,
                     onDone = { openSchedule ->
                         navController.navigate(if (openSchedule) Routes.SCHEDULE else Routes.TODAY) {
                             popUpTo(Routes.ONBOARDING) { inclusive = true }
@@ -234,6 +235,7 @@ fun GigaGymNav(
                 WorkoutScreen(
                     viewModel = viewModel,
                     keepScreenOn = settings.keepScreenOn,
+                    plateWeightsKg = settings.plateWeightsKg,
                     onBack = { backOrHome() },
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
                     onFinished = { id ->
@@ -276,7 +278,9 @@ fun GigaGymNav(
                 )
                 HistoryScreen(
                     viewModel = viewModel,
-                    onBack = { backOrHome() },
+                    // С корневой вкладки возвращаться некуда; стрелка нужна только
+                    // когда история открыта из карточки упражнения.
+                    onBack = if (focusId >= 0) ({ backOrHome() }) else null,
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
                 )
             }
@@ -289,7 +293,7 @@ fun GigaGymNav(
                 )
                 ProgressScreen(
                     viewModel = viewModel,
-                    onBack = { backOrHome() },
+                    onBack = null,
                     onOpenGoals = { navController.navigate(Routes.GOALS) },
                 )
             }
@@ -361,7 +365,7 @@ fun GigaGymNav(
                         )
                     },
                 )
-                SettingsScreen(viewModel = viewModel, onBack = { backOrHome() })
+                SettingsScreen(viewModel = viewModel, onBack = null)
             }
 
             composable(Routes.SCHEDULE) {

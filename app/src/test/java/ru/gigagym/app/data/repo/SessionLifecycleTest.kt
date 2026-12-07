@@ -21,6 +21,7 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.settings.AppSettings
 
 @RunWith(RobolectricTestRunner::class)
@@ -110,6 +111,30 @@ class SessionLifecycleTest {
         assertNotNull(repository.sessionById(sessionId)!!.session.finishedAt)
         assertNull(repository.activeSessionOnce())
         assertEquals(1, repository.sessions.first().size)
+    }
+
+    @Test
+    fun updatingAndRestoringSetKeepsData() = runBlocking {
+        val exerciseId = seedExercise()
+        val sessionId = repository.startSession(templateId = null)
+        repository.addExerciseToSession(sessionId, exerciseId)
+        val itemId = repository.sessionById(sessionId)!!.sessionExercises.single().id
+        val setId = repository.logSet(sessionId, itemId, exerciseId, 1, 50.0, 8, null)
+
+        repository.updateSet(setId, weightKg = 55.0, reps = 6, rir = RirLevel.CLOSE, note = "колено")
+        val updated = repository.setById(setId)!!
+        assertEquals(55.0, updated.weightKg, 0.0)
+        assertEquals(6, updated.reps)
+        assertEquals(RirLevel.CLOSE, updated.rir)
+        assertEquals("колено", updated.note)
+
+        repository.deleteSet(setId)
+        assertNull(repository.setById(setId))
+
+        val restoredId = repository.restoreSet(updated)
+        val restored = repository.setById(restoredId)!!
+        assertEquals(55.0, restored.weightKg, 0.0)
+        assertEquals("колено", restored.note)
     }
 
     @Test

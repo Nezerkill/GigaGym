@@ -120,7 +120,15 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
         }
     }
 
-    fun updateItem(item: TemplateExerciseEntity, sets: Int, repMin: Int, repMax: Int) {
+    fun updateItem(
+        item: TemplateExerciseEntity,
+        sets: Int,
+        repMin: Int,
+        repMax: Int,
+        restSeconds: Int? = item.restSeconds,
+        note: String = item.note,
+        startWeightKg: Double? = item.startWeightKg,
+    ) {
         viewModelScope.launch {
             val min = repMin.coerceAtLeast(1)
             val max = repMax.coerceAtLeast(min)
@@ -129,6 +137,9 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
                     sets = sets.coerceAtLeast(1),
                     repMin = min,
                     repMax = max,
+                    restSeconds = restSeconds?.coerceAtLeast(0),
+                    note = note.take(200),
+                    startWeightKg = startWeightKg?.coerceAtLeast(0.0),
                 ),
             )
         }

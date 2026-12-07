@@ -63,7 +63,7 @@ import java.time.LocalDate
 @Composable
 fun HistoryScreen(
     viewModel: HistoryViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onOpenExercise: (Long) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()

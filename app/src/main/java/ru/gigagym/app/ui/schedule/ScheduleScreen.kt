@@ -31,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,6 +52,7 @@ import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.EmptyState
@@ -158,14 +161,7 @@ fun ScheduleScreen(
                                 onMoveUp = { viewModel.moveItem(template.template.id, index, index - 1) },
                                 onMoveDown = { viewModel.moveItem(template.template.id, index, index + 1) },
                                 onEdit = {
-                                    paramEdit = ParamEdit(
-                                        item = ui.item,
-                                        exerciseName = ui.exercise.name,
-                                        stage = 0,
-                                        sets = ui.item.sets,
-                                        repMin = ui.item.repMin,
-                                        repMax = ui.item.repMax,
-                                    )
+                                    paramEdit = ParamEdit(ui.item, ui.exercise.name)
                                 },
                                 onReplace = {
                                     picker = PickerState.Replace(ui.item.id, ui.item.note)
@@ -238,46 +234,15 @@ fun ScheduleScreen(
     }
 
     paramEdit?.let { edit ->
-        when (edit.stage) {
-            0 -> numberInputDialog(
-                title = "Подходы · ${edit.exerciseName}",
-                initial = edit.sets.toDouble(),
-                unit = "подходов",
-                allowDecimal = false,
-                onDismiss = { paramEdit = null },
-                onConfirm = { value ->
-                    paramEdit = edit.copy(stage = 1, sets = value.toInt().coerceAtLeast(1))
-                },
-            )
-
-            1 -> numberInputDialog(
-                title = "Повторы от · ${edit.exerciseName}",
-                initial = edit.repMin.toDouble(),
-                unit = "минимум повторов",
-                allowDecimal = false,
-                onDismiss = { paramEdit = null },
-                onConfirm = { value ->
-                    paramEdit = edit.copy(stage = 2, repMin = value.toInt().coerceAtLeast(1))
-                },
-            )
-
-            else -> numberInputDialog(
-                title = "Повторы до · ${edit.exerciseName}",
-                initial = edit.repMax.toDouble(),
-                unit = "максимум повторов",
-                allowDecimal = false,
-                onDismiss = { paramEdit = null },
-                onConfirm = { value ->
-                    viewModel.updateItem(
-                        item = edit.item,
-                        sets = edit.sets,
-                        repMin = edit.repMin,
-                        repMax = value.toInt(),
-                    )
-                    paramEdit = null
-                },
-            )
-        }
+        TemplateItemEditDialog(
+            item = edit.item,
+            exerciseName = edit.exerciseName,
+            onDismiss = { paramEdit = null },
+            onConfirm = { sets, repMin, repMax, rest, note, startWeight ->
+                viewModel.updateItem(edit.item, sets, repMin, repMax, rest, note, startWeight)
+                paramEdit = null
+            },
+        )
     }
 
     deleteItemTarget?.let { ui ->
@@ -645,14 +610,9 @@ private fun MoveDayDialog(
     )
 }
 
-/** Диалог правит три числа по очереди: подходы, минимум и максимум повторов. */
 private data class ParamEdit(
     val item: TemplateExerciseEntity,
     val exerciseName: String,
-    val stage: Int,
-    val sets: Int,
-    val repMin: Int,
-    val repMax: Int,
 )
 
 private data class MoveConflict(
@@ -671,3 +631,109 @@ private fun String.capitalized(): String = replaceFirstChar { it.uppercaseChar()
 
 private fun exerciseCountText(count: Int): String =
     if (count == 0) "нет упражнений" else count.plural(Plurals.exercises)
+
+/** Один диалог на все параметры упражнения в шаблоне: подходы, повторы, отдых, вес и заметка. */
+@Composable
+private fun TemplateItemEditDialog(
+    item: TemplateExerciseEntity,
+    exerciseName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (sets: Int, repMin: Int, repMax: Int, rest: Int?, note: String, startWeight: Double?) -> Unit,
+) {
+    var sets by remember { mutableStateOf(item.sets.toString()) }
+    var repMin by remember { mutableStateOf(item.repMin.toString()) }
+    var repMax by remember { mutableStateOf(item.repMax.toString()) }
+    var rest by remember { mutableStateOf(item.restSeconds?.toString().orEmpty()) }
+    var startWeight by remember { mutableStateOf(item.startWeightKg?.format().orEmpty()) }
+    var note by remember { mutableStateOf(item.note) }
+
+    val setsValue = sets.toIntOrNull()
+    val repMinValue = repMin.toIntOrNull()
+    val repMaxValue = repMax.toIntOrNull()
+    val valid = setsValue != null && setsValue > 0 &&
+        repMinValue != null && repMinValue > 0 &&
+        repMaxValue != null && repMaxValue >= repMinValue
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Настройки · $exerciseName") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = sets,
+                    onValueChange = { sets = it.filter(Char::isDigit).take(2) },
+                    label = { Text("Подходы") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = repMin,
+                        onValueChange = { repMin = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Повторы от") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = repMax,
+                        onValueChange = { repMax = it.filter(Char::isDigit).take(3) },
+                        label = { Text("до") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = rest,
+                    onValueChange = { rest = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Отдых, с (пусто — по умолчанию)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = startWeight,
+                    onValueChange = {
+                        startWeight = it.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6)
+                    },
+                    label = { Text("Стартовый вес, кг") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    label = { Text("Заметка") },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        setsValue!!,
+                        repMinValue!!,
+                        repMaxValue!!,
+                        rest.toIntOrNull(),
+                        note,
+                        startWeight.replace(',', '.').toDoubleOrNull(),
+                    )
+                },
+                enabled = valid,
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}

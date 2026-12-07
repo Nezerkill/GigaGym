@@ -69,7 +69,7 @@ import kotlin.math.roundToLong
 @Composable
 fun ProgressScreen(
     viewModel: ProgressViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onOpenGoals: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()

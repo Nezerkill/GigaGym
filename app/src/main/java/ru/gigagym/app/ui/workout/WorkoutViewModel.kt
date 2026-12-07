@@ -48,6 +48,7 @@ data class WorkSetUi(
     val setNumber: Int,
     val durationSeconds: Int? = null,
     val distanceMeters: Double? = null,
+    val note: String = "",
 ) {
     fun quantityLabel(): String = when {
         distanceMeters != null -> "${distanceMeters.toInt()} м"
@@ -69,6 +70,7 @@ data class WorkSetUi(
                 set.durationSeconds
             },
             distanceMeters = set.distanceMeters,
+            note = set.note,
         )
     }
 }
@@ -121,6 +123,7 @@ data class PainUiState(
 sealed interface WorkoutEvent {
     data object RestFinished : WorkoutEvent
     data class Failed(val message: String) : WorkoutEvent
+    data class SetDeleted(val set: SetLogEntity) : WorkoutEvent
 }
 
 private data class Core(
@@ -232,6 +235,8 @@ class WorkoutViewModel(
         distanceMeters: Double? = null,
     ) {
         val sessionId = state.value.sessionId ?: return
+        // После последнего запланированного подхода отдых не нужен.
+        val remainingAfter = state.value.plannedSets - state.value.totalWorkingSets - 1
         viewModelScope.launch {
             val number = if (isWarmup) {
                 item.sets.size + 1
@@ -250,7 +255,7 @@ class WorkoutViewModel(
                 durationSeconds = durationSeconds,
                 distanceMeters = distanceMeters,
             )
-            if (!isWarmup) restTimer.start(item.restSeconds, item.exercise.name)
+            if (!isWarmup && remainingAfter > 0) restTimer.start(item.restSeconds, item.exercise.name)
         }
     }
 
@@ -278,7 +283,21 @@ class WorkoutViewModel(
     }
 
     fun deleteSet(setId: Long) {
-        viewModelScope.launch { repository.deleteSet(setId) }
+        viewModelScope.launch {
+            val set = repository.setById(setId) ?: return@launch
+            repository.deleteSet(setId)
+            _events.tryEmit(WorkoutEvent.SetDeleted(set))
+        }
+    }
+
+    fun restoreSet(set: SetLogEntity) {
+        viewModelScope.launch { repository.restoreSet(set) }
+    }
+
+    fun editSet(setId: Long, weightKg: Double, reps: Int, rir: RirLevel?, note: String) {
+        viewModelScope.launch {
+            repository.updateSet(setId, weightKg, reps, rir, note)
+        }
     }
 
     fun skipRest() {

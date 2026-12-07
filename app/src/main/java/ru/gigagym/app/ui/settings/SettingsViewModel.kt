@@ -113,6 +113,9 @@ class SettingsViewModel(
     fun setDeloadWeeks(weeks: Int) =
         settings.update { it.copy(deloadWeeks = weeks.coerceIn(4, 12)) }
 
+    fun setPlateWeights(weights: Set<Double>) =
+        settings.update { it.copy(plateWeightsKg = weights.filter { w -> w in 0.25..50.0 }.toSet()) }
+
     // ----------------------------------------------------------- напоминания
 
     fun setRemindersEnabled(value: Boolean) {

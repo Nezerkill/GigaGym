@@ -19,6 +19,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,12 +29,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.gigagym.app.R
+import ru.gigagym.app.data.backup.BackupManager
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.domain.Schedule
@@ -50,12 +56,46 @@ import java.time.LocalDate
 fun OnboardingScreen(
     settings: AppSettings,
     repository: GymRepository,
+    backup: BackupManager,
     onDone: (openSchedule: Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var days by remember { mutableStateOf(setOf(2, 4, 6)) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    // Новый телефон: сразу предлагаем восстановиться из резервной копии,
+    // не доходя до настроек.
+    val importBackup = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        error = null
+        scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()
+                        ?.use { it.readText() }
+                } ?: error("Не удалось прочитать файл")
+                backup.importJson(text)
+            }.onSuccess { result ->
+                busy = false
+                if (result.success) {
+                    repository.ensureCatalogSeeded()
+                    settings.update { it.copy(onboardingDone = true) }
+                    onDone(false)
+                } else {
+                    error = result.error ?: "Файл не подошёл"
+                }
+            }.onFailure {
+                busy = false
+                error = it.message ?: "Не удалось восстановить данные"
+            }
+        }
+    }
 
     fun complete(starter: Boolean) {
         if (busy) return
@@ -202,6 +242,15 @@ fun OnboardingScreen(
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = { importBackup.launch(arrayOf("application/json", "text/plain")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Восстановить из резервной копии")
+            }
 
             if (error != null) {
                 Spacer(Modifier.height(12.dp))

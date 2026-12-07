@@ -217,6 +217,9 @@ interface SessionDao {
     @Upsert
     suspend fun upsertSet(set: SetLogEntity): Long
 
+    @Query("SELECT * FROM set_logs WHERE id = :id")
+    suspend fun setById(id: Long): SetLogEntity?
+
     @Query("DELETE FROM set_logs WHERE id = :id")
     suspend fun deleteSet(id: Long)
 

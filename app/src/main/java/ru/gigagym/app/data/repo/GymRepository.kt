@@ -616,6 +616,38 @@ class GymRepository(
         notifyChanged()
     }
 
+    suspend fun setById(id: Long): SetLogEntity? = sessionDao.setById(id)
+
+    /** Правка записанного подхода: вес, повторы/секунды, RIR и заметка. */
+    suspend fun updateSet(
+        id: Long,
+        weightKg: Double,
+        reps: Int,
+        rir: RirLevel?,
+        note: String,
+    ): Boolean {
+        val set = sessionDao.setById(id) ?: return false
+        sessionDao.upsertSet(
+            set.copy(
+                weightKg = weightKg,
+                reps = reps,
+                rir = rir,
+                note = note,
+                // Для подходов на время репозиторий хранит секунды и в reps, и в durationSeconds.
+                durationSeconds = if (set.durationSeconds != null) reps else set.durationSeconds,
+            ),
+        )
+        notifyChanged()
+        return true
+    }
+
+    /** Возвращает удалённый подход (отмена удаления) под новым id. */
+    suspend fun restoreSet(set: SetLogEntity): Long {
+        val id = sessionDao.upsertSet(set.copy(id = 0))
+        notifyChanged()
+        return id
+    }
+
     /**
      * Завершает тренировку. Если рабочих подходов нет, сессия удаляется и не
      * попадает в историю, счётчики и серию; возвращает false в этом случае.

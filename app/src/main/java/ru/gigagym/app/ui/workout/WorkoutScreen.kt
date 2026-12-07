@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -58,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,6 +91,7 @@ import ru.gigagym.app.util.plural
 fun WorkoutScreen(
     viewModel: WorkoutViewModel,
     keepScreenOn: Boolean,
+    plateWeightsKg: Set<Double>,
     onBack: () -> Unit,
     onOpenExercise: (Long) -> Unit,
     onFinished: (Long) -> Unit,
@@ -102,6 +106,7 @@ fun WorkoutScreen(
 
     var showFinish by remember { mutableStateOf(false) }
     var showCancel by remember { mutableStateOf(false) }
+    var editingSet by remember { mutableStateOf<WorkSetUi?>(null) }
     var askedExactAlarm by remember { mutableStateOf(false) }
     val rest by viewModel.rest.collectAsStateWithLifecycle()
     val exactAlarmLauncher = rememberLauncherForActivityResult(
@@ -143,6 +148,10 @@ fun WorkoutScreen(
                     snackbar.showSnackbar("Отдых закончился — следующий подход")
                 }
                 is WorkoutEvent.Failed -> snackbar.showSnackbar(event.message)
+                is WorkoutEvent.SetDeleted -> scope.launch {
+                    val result = snackbar.showSnackbar("Подход удалён", actionLabel = "Отменить")
+                    if (result == SnackbarResult.ActionPerformed) viewModel.restoreSet(event.set)
+                }
             }
         }
     }
@@ -253,6 +262,8 @@ fun WorkoutScreen(
                             },
                             onWarmup = { weight -> viewModel.addWarmup(item, weight) },
                             onDeleteSet = viewModel::deleteSet,
+                            onEditSet = { editingSet = it },
+                            availablePlates = plateWeightsKg.sortedDescending(),
                             onReplace = { pickerForReplace = item.sessionExerciseId },
                             onOpenDetail = { onOpenExercise(item.exercise.id) },
                             onRemove = { viewModel.removeExercise(item.sessionExerciseId) },
@@ -359,6 +370,89 @@ fun WorkoutScreen(
             },
         )
     }
+
+    editingSet?.let { set ->
+        EditSetDialog(
+            set = set,
+            onDismiss = { editingSet = null },
+            onConfirm = { weight, reps, rir, note ->
+                editingSet = null
+                viewModel.editSet(set.id, weight, reps, rir, note)
+            },
+        )
+    }
+}
+
+@Composable
+private fun EditSetDialog(
+    set: WorkSetUi,
+    onDismiss: () -> Unit,
+    onConfirm: (weightKg: Double, reps: Int, rir: RirLevel?, note: String) -> Unit,
+) {
+    var weight by remember { mutableStateOf(set.weightKg.format()) }
+    var reps by remember { mutableStateOf((set.durationSeconds ?: set.reps).toString()) }
+    var rir by remember { mutableStateOf(set.rir) }
+    var note by remember { mutableStateOf(set.note) }
+    val weightValue = weight.replace(',', '.').toDoubleOrNull()
+    val repsValue = reps.toIntOrNull()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (set.isWarmup) "Разминка" else "Подход ${set.setNumber}") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = weight,
+                    onValueChange = { value ->
+                        weight = value.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
+                    },
+                    label = { Text("Вес, кг") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (set.distanceMeters == null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = reps,
+                        onValueChange = { value -> reps = value.filter(Char::isDigit).take(4) },
+                        label = { Text(if (set.durationSeconds != null) "Секунды" else "Повторы") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RirLevel.entries.forEach { option ->
+                        FilterChip(
+                            selected = rir == option,
+                            onClick = { rir = if (rir == option) null else option },
+                            label = { Text(option.shortLabel) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    label = { Text("Заметка") },
+                    minLines = 1,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(weightValue ?: 0.0, repsValue ?: 0, rir, note) },
+                enabled = weightValue != null && repsValue != null,
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
 }
 
 @Composable
@@ -496,6 +590,8 @@ private fun WorkoutExerciseCard(
     onLog: (Double, Int, Int?, Double?, RirLevel?, Boolean) -> Unit,
     onWarmup: (Double) -> Unit,
     onDeleteSet: (Long) -> Unit,
+    onEditSet: (WorkSetUi) -> Unit,
+    availablePlates: List<Double>,
     onReplace: () -> Unit,
     onOpenDetail: () -> Unit,
     onRemove: () -> Unit,
@@ -636,6 +732,7 @@ private fun WorkoutExerciseCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { onEditSet(set) }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -650,11 +747,14 @@ private fun WorkoutExerciseCard(
                             if (set.weightKg > 0) append("${set.weightKg.format()} кг × ")
                             append(set.quantityLabel())
                             set.rir?.let { append(" · ${it.shortLabel}") }
+                            if (set.note.isNotBlank()) append(" · ${set.note}")
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (set.isWarmup) FontWeight.Normal else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.weight(1f))
                     IconButton(onClick = { onDeleteSet(set.id) }, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Filled.Clear,
@@ -848,7 +948,7 @@ private fun WorkoutExerciseCard(
     }
     if (showPlates) {
         val barKg = item.exercise.barWeightKg ?: 20.0
-        val load = PlateCalculator.calculate(weight, barKg)
+        val load = PlateCalculator.calculate(weight, barKg, available = availablePlates)
         AlertDialog(
             onDismissRequest = { showPlates = false },
             title = { Text("Блины на штангу") },
