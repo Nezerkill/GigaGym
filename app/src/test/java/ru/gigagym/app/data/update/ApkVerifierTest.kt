@@ -2,6 +2,7 @@ package ru.gigagym.app.data.update
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,6 +41,24 @@ class ApkVerifierTest {
         assertTrue(isDigestMatch(null, digest))
         assertFalse(isDigestMatch("sha256:deadbeef", digest))
         assertFalse(isDigestMatch("sha512:abc123", digest))
+    }
+
+    @Test
+    fun `verifier rejects a missing file`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val verifier = AndroidApkVerifier(context)
+        val release = ReleaseInfo(
+            versionName = "1.1",
+            tag = "v1.1",
+            pageUrl = "https://github.com/Nezerkill/GigaGym/releases/tag/v1.1",
+            apkUrl = "https://github.com/Nezerkill/GigaGym/releases/download/v1.1/GigaGym-1.1.apk",
+            apkName = "GigaGym-1.1.apk",
+            apkSize = 100L,
+        )
+
+        val result = verifier.verify(File(tempFolder.root, "missing.apk"), release)
+
+        assertEquals(ApkVerification.Invalid("Не удалось проверить APK"), result)
     }
 
     @Test

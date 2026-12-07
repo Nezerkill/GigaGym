@@ -67,12 +67,14 @@ class ApkDownloaderTest {
     }
 
     @Test
-    fun `copy rejects a body larger than the limit`() = runTest {
+    fun `copy rejects a body larger than the limit without writing past it`() = runTest {
+        val output = ByteArrayOutputStream()
         val error = runCatching {
-            copyWithLimit(ByteArrayInputStream(ByteArray(10)), ByteArrayOutputStream(), 5, null) { _, _ -> }
+            copyWithLimit(ChunkedInputStream(1000), output, maxBytes = 250, totalBytes = null) { _, _ -> }
         }.exceptionOrNull()
 
         assertTrue(error is IOException)
+        assertTrue("written=${output.size()}", output.size() <= 250)
     }
 
     @Test

@@ -41,10 +41,12 @@ class AndroidApkVerifier(private val context: Context) : ApkVerifier {
             if (archive.versionCodeLong() <= installed.versionCodeLong()) {
                 return invalid(NOT_NEWER_MESSAGE)
             }
-            if (!isDigestMatch(release.apkDigest, sha256Hex(file))) {
+            val expectedDigest = release.apkDigest
+            if (expectedDigest != null && !isDigestMatch(expectedDigest, sha256Hex(file))) {
                 return invalid(DIGEST_MISMATCH_MESSAGE)
             }
-            if (signatures(archive).isEmpty() || signatures(archive) != signatures(installed)) {
+            val archiveSigners = signatures(archive)
+            if (archiveSigners.isEmpty() || archiveSigners != signatures(installed)) {
                 return invalid(SIGNATURE_MISMATCH_MESSAGE)
             }
             ApkVerification.Valid

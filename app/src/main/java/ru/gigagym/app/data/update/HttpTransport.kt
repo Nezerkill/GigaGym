@@ -109,6 +109,8 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
                 }
             }
 
+            // Отмена, пришедшая на последнем чтении, не должна создать destination.
+            currentCoroutineContext().ensureActive()
             if (!part.renameTo(destination)) {
                 try {
                     part.copyTo(destination, overwrite = true)

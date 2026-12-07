@@ -34,6 +34,7 @@ interface ApkInstaller {
 class AndroidApkInstaller(private val context: Context) : ApkInstaller {
 
     override fun install(file: File): InstallLaunch {
+        if (!file.isFile) return InstallLaunch.Failed("Файл обновления не найден")
         if (!context.packageManager.canRequestPackageInstalls()) {
             return requestInstallPermission()
         }
