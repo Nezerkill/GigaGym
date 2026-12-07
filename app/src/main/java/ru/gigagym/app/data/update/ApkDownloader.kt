@@ -25,12 +25,7 @@ class HttpApkDownloader(private val transport: HttpDownloadTransport) : ApkDownl
         transport.download(
             url = release.apkUrl,
             destination = destination,
-            maxBytes = MAX_APK_BYTES,
             onProgress = onProgress,
         )
-    }
-
-    private companion object {
-        const val MAX_APK_BYTES = 200L * 1024 * 1024
     }
 }

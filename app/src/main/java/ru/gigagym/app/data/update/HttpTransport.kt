@@ -3,15 +3,20 @@ package ru.gigagym.app.data.update
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val CONNECT_TIMEOUT_MS = 10_000
 private const val READ_TIMEOUT_MS = 20_000
 private const val MAX_JSON_BYTES = 2L * 1024 * 1024
 private const val MAX_REDIRECTS = 5
+private const val BUFFER_SIZE = 8 * 1024
 private const val PROGRESS_INTERVAL_NANOS = 100_000_000L
 
 /** Хосты, с которых GitHub отдаёт страницы релизов и файлы ассетов. */
@@ -28,6 +33,11 @@ internal fun isAllowedGitHubUrl(url: String): Boolean = runCatching {
     uri.scheme.equals("https", ignoreCase = true) &&
         uri.host?.lowercase() in ALLOWED_GITHUB_HOSTS
 }.getOrDefault(false)
+
+/** Разрешает `Location` относительно текущего адреса; null — адрес не разобрался. */
+internal fun resolveRedirect(current: String, location: String): String? = runCatching {
+    URI(current).resolve(location).toString()
+}.getOrNull()
 
 /** Чтение текстового ответа по HTTPS. [maxBytes] ограничивает размер тела ответа. */
 interface HttpTextTransport {
@@ -78,7 +88,7 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
         maxBytes: Long,
         onProgress: (Long, Long?) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        require(isAllowedGitHubUrl(url)) { "Недопустимый адрес загрузки" }
+        if (!isAllowedGitHubUrl(url)) throw IOException("Недопустимый адрес загрузки")
         destination.parentFile?.mkdirs()
         val part = File(destination.parentFile, "${destination.name}.part")
         part.delete()
@@ -93,38 +103,19 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
                 throw IOException("Файл превышает допустимый размер")
             }
 
-            var downloaded = 0L
-            var lastPercent = -1
-            var lastReportNanos = 0L
             part.outputStream().use { output ->
                 connection.inputStream.use { input ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (downloaded + read > maxBytes) {
-                            throw IOException("Файл превышает допустимый размер")
-                        }
-                        output.write(buffer, 0, read)
-                        downloaded += read
-
-                        val percent = total?.let { (downloaded * 100 / it).toInt() } ?: -1
-                        val now = System.nanoTime()
-                        val percentChanged = percent >= 0 && percent != lastPercent
-                        val timeElapsed = lastReportNanos == 0L ||
-                            now - lastReportNanos >= PROGRESS_INTERVAL_NANOS
-                        if (percentChanged || timeElapsed) {
-                            lastPercent = percent
-                            lastReportNanos = now
-                            onProgress(downloaded, total)
-                        }
-                    }
+                    copyWithLimit(input, output, maxBytes, total, onProgress)
                 }
             }
-            onProgress(downloaded, total)
 
             if (!part.renameTo(destination)) {
-                part.copyTo(destination, overwrite = true)
+                try {
+                    part.copyTo(destination, overwrite = true)
+                } catch (error: Throwable) {
+                    destination.delete()
+                    throw error
+                }
                 part.delete()
             }
         } finally {
@@ -140,15 +131,19 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
     private fun openFollowingRedirects(url: String): HttpURLConnection {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
-            require(isAllowedGitHubUrl(current)) { "Недопустимый адрес загрузки" }
+            if (!isAllowedGitHubUrl(current)) throw IOException("Недопустимый адрес загрузки")
             val connection = openConnection(current, emptyMap())
             connection.instanceFollowRedirects = false
-            val code = connection.responseCode
-            if (code !in 300..399) return connection
-            val location = connection.getHeaderField("Location")
-                ?: throw IOException("Редирект без адреса")
+            val location = try {
+                val code = connection.responseCode
+                if (code !in 300..399) return connection
+                connection.getHeaderField("Location") ?: throw IOException("Редирект без адреса")
+            } catch (error: Throwable) {
+                connection.disconnect()
+                throw error
+            }
             connection.disconnect()
-            current = URI(current).resolve(location).toString()
+            current = resolveRedirect(current, location) ?: throw IOException("Редирект без адреса")
         }
         throw IOException("Слишком много редиректов")
     }
@@ -165,32 +160,66 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
         return connection
     }
 
-    private fun readBody(connection: HttpURLConnection, maxBytes: Long): String {
+    private suspend fun readBody(connection: HttpURLConnection, maxBytes: Long): String {
         if (connection.contentLengthLong > maxBytes) {
             throw IOException("Ответ превышает допустимый размер")
         }
-        val buffer = ByteArray(BUFFER_SIZE)
         val output = ByteArrayOutputStream()
         connection.inputStream.use { input ->
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                if (output.size() + read > maxBytes) {
-                    throw IOException("Ответ превышает допустимый размер")
-                }
-                output.write(buffer, 0, read)
-            }
+            copyWithLimit(input, output, maxBytes, null) { _, _ -> }
         }
         return output.toString(Charsets.UTF_8.name())
     }
 
     private companion object {
-        const val BUFFER_SIZE = 8 * 1024
-
         val DEFAULT_HEADERS = mapOf(
             "Accept" to "application/vnd.github+json",
             "X-GitHub-Api-Version" to "2022-11-28",
             "User-Agent" to "GigaGym",
         )
     }
+}
+
+/**
+ * Потоково копирует [input] в [output], не превышая [maxBytes], с проверкой
+ * отмены на каждом блоке и сообщением прогресса не чаще 1% или 100 мс.
+ * Бросает [IOException], если ответ пустой или короче заявленного размера.
+ */
+internal suspend fun copyWithLimit(
+    input: InputStream,
+    output: OutputStream,
+    maxBytes: Long,
+    totalBytes: Long?,
+    onProgress: (Long, Long?) -> Unit,
+): Long {
+    var downloaded = 0L
+    var lastPercent = -1
+    var lastReportedBytes = -1L
+    var lastReportNanos = 0L
+    val buffer = ByteArray(BUFFER_SIZE)
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val read = input.read(buffer)
+        if (read < 0) break
+        if (downloaded + read > maxBytes) {
+            throw IOException("Файл превышает допустимый размер")
+        }
+        output.write(buffer, 0, read)
+        downloaded += read
+
+        val percent = totalBytes?.let { (downloaded * 100 / it).toInt() } ?: -1
+        val now = System.nanoTime()
+        val percentChanged = percent >= 0 && percent != lastPercent
+        val timeElapsed = lastReportNanos == 0L || now - lastReportNanos >= PROGRESS_INTERVAL_NANOS
+        if (percentChanged || timeElapsed) {
+            lastPercent = percent
+            lastReportedBytes = downloaded
+            lastReportNanos = now
+            onProgress(downloaded, totalBytes)
+        }
+    }
+    if (downloaded == 0L) throw IOException("Загрузка прервана")
+    if (totalBytes != null && downloaded != totalBytes) throw IOException("Загрузка прервана")
+    if (downloaded != lastReportedBytes) onProgress(downloaded, totalBytes)
+    return downloaded
 }
