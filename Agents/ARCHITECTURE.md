@@ -41,7 +41,9 @@ app/src/main/java/ru/gigagym/app/
 ├── ui/
 │   ├── navigation/          Routes + GigaGymNav (нижние вкладки, все маршруты)
 │   ├── AppSupport.kt        rememberAppContainer(), appViewModelFactory()
-│   ├── today/               главный экран: день, прогресс, старт
+│   ├── today/               главный экран: день, прогресс, старт,
+│   │                        интерактивная карта мышц (MuscleBodyDiagram,
+│   │                        MuscleSheet) с добавлением в программу
 │   ├── workout/             запись подходов, отдых, замена, пропуск, итог тренировки
 │   ├── schedule/            дни недели, состав и порядок упражнений
 │   ├── library/             база, карточка, выбор, редактор упражнения
@@ -142,6 +144,11 @@ app/src/main/java/ru/gigagym/app/
 - Пропуск упражнения: `WorkoutViewModel.setSkipped` разрешён только без
   записанных подходов; `plannedSets` и прогресс исключают пропущенные, итог
   показывает их отдельным блоком. Шаблон и история не меняются.
+- Карта мышц: `MuscleBodyDiagram` рисует фигуру на Canvas (спереди/сзади),
+  зоны — `MuscleGroup`; тап открывает `MuscleSheet` с упражнениями группы.
+  `TodayViewModel.addExerciseToProgram` вызывает
+  `GymRepository.addExerciseToProgram`, который переиспользует шаблон дня или
+  создаёт «Тренировка N» и добавляет упражнение без дубликатов.
 - Отдых: `RestTimer` (в `data/reminder/`) — единый источник состояния отдыха
   (`StateFlow`), живёт в `AppContainer`, тик в application-scope. Ставит
   AlarmManager-сигнал конца отдыха и ongoing-уведомление с хронометром
