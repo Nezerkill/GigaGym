@@ -2,6 +2,7 @@ package ru.gigagym.app.ui.schedule
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,9 +52,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
+import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.TrainingGoal
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
@@ -79,6 +83,7 @@ fun ScheduleScreen(
     var moveTarget by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
     var moveConflict by remember { mutableStateOf<MoveConflict?>(null) }
     var paramEdit by remember { mutableStateOf<ParamEdit?>(null) }
+    var showGenerator by remember { mutableStateOf(false) }
     var deleteItemTarget by remember { mutableStateOf<ScheduleItemUi?>(null) }
     var deleteTemplateTarget by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
     var picker by remember { mutableStateOf<PickerState?>(null) }
@@ -99,6 +104,14 @@ fun ScheduleScreen(
                     selectedDay = state.selectedDay,
                     dayPlans = state.dayPlans,
                     onSelect = viewModel::selectDay,
+                )
+            }
+
+            item {
+                QuietButton(
+                    text = "Сгенерировать программу",
+                    onClick = { showGenerator = true },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
@@ -232,6 +245,16 @@ fun ScheduleScreen(
                 moveConflict = null
             },
             onDismiss = { moveConflict = null },
+        )
+    }
+
+    if (showGenerator) {
+        PlanGeneratorDialog(
+            onDismiss = { showGenerator = false },
+            onConfirm = { equipment, goal ->
+                showGenerator = false
+                viewModel.generateProgram(equipment, goal)
+            },
         )
     }
 
@@ -744,6 +767,67 @@ private fun TemplateItemEditDialog(
                 },
                 enabled = valid,
             ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+/** Генератор: оборудование и цель, затем программа раскладывается по дням. */
+@Composable
+private fun PlanGeneratorDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (Set<Equipment>, TrainingGoal) -> Unit,
+) {
+    var equipment by remember { mutableStateOf(Equipment.entries.toSet()) }
+    var goal by remember { mutableStateOf(TrainingGoal.HYPERTROPHY) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Сгенерировать программу") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Оборудование", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Equipment.entries.forEach { option ->
+                        FilterChip(
+                            selected = option in equipment,
+                            onClick = {
+                                equipment = if (option in equipment) equipment - option else equipment + option
+                            },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Цель", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TrainingGoal.entries.forEach { option ->
+                        FilterChip(
+                            selected = goal == option,
+                            onClick = { goal = option },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Текущие шаблоны будут заменены. Если старая программа нужна, " +
+                        "сначала сделай резервную копию.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = equipment.isNotEmpty(),
+                onClick = { onConfirm(equipment, goal) },
+            ) { Text("Сгенерировать") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }

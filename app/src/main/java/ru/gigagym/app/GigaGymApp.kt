@@ -17,6 +17,7 @@ import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.reminder.GoalReminderScheduler
 import ru.gigagym.app.data.reminder.RestTimer
 import ru.gigagym.app.data.reminder.RestTimerController
+import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.data.update.AndroidApkInstaller
@@ -47,6 +48,7 @@ class AppContainer(context: Context) {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val restTimer = RestTimer(scope, RestTimerController(context, reminders))
+    val workoutNotifier = WorkoutStatusNotifier(context)
 
     private val http = UrlConnectionHttpTransport()
     val updates = UpdateManager(

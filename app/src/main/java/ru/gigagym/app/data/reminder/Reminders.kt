@@ -35,6 +35,7 @@ object NotificationChannels {
     const val REST = "rest_timer"
     const val REST_COUNTDOWN = "rest_timer_countdown"
     const val GOAL_REVIEW = "goal_review"
+    const val WORKOUT_STATUS = "workout_status"
 
     fun ensure(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -58,6 +59,16 @@ object NotificationChannels {
         manager.createNotificationChannel(
             NotificationChannel(GOAL_REVIEW, "Проверка целей", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Напоминания о проверке активных целей"
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                WORKOUT_STATUS,
+                "Активная тренировка",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Постоянное уведомление, пока идёт тренировка"
+                setShowBadge(false)
             },
         )
     }
@@ -454,6 +465,41 @@ class RestTimerController(
 
     override fun hideCountdown() {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_REST)
+    }
+}
+
+/**
+ * Постоянное уведомление активной тренировки: видно и вне экрана, обновляется
+ * по прогрессу подходов. Это обычное ongoing-уведомление, а не foreground
+ * service: после смерти процесса оно остаётся, но перестаёт обновляться.
+ */
+class WorkoutStatusNotifier(private val context: Context) {
+
+    @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
+    fun show(title: String, text: String) {
+        if (!NotificationChannels.canPost(context)) return
+        NotificationManagerCompat.from(context).notify(
+            NOTIFICATION_WORKOUT,
+            NotificationCompat.Builder(context, NotificationChannels.WORKOUT_STATUS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(openAppIntent(context))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setCategory(NotificationCompat.CATEGORY_WORKOUT)
+                .build(),
+        )
+    }
+
+    fun hide() {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_WORKOUT)
+    }
+
+    private companion object {
+        const val NOTIFICATION_WORKOUT = 2003
     }
 }
 

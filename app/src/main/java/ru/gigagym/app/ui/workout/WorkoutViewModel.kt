@@ -27,6 +27,7 @@ import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.reminder.RestTimer
 import ru.gigagym.app.data.reminder.RestTimerState
+import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.data.settings.AppSettings
@@ -34,6 +35,7 @@ import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.PainMark
 import ru.gigagym.app.domain.PainTracking
 import ru.gigagym.app.domain.PainZone
+import ru.gigagym.app.domain.WarmupCalculator
 import ru.gigagym.app.domain.WeightSuggestion
 import ru.gigagym.app.domain.WeightSuggestionEngine
 import ru.gigagym.app.domain.model.ExercisePlan
@@ -141,6 +143,7 @@ class WorkoutViewModel(
     private val settings: AppSettings,
     private val restTimer: RestTimer,
     private val health: HealthConnectExporter,
+    private val workoutNotifier: WorkoutStatusNotifier,
 ) : ViewModel() {
 
     private val elapsed = MutableStateFlow(0L)
@@ -208,6 +211,20 @@ class WorkoutViewModel(
         viewModelScope.launch {
             restTimer.finished.collect { _events.tryEmit(WorkoutEvent.RestFinished) }
         }
+        // Постоянное уведомление активной тренировки: заголовок и прогресс
+        // подходов обновляются вместе с состоянием экрана.
+        viewModelScope.launch {
+            state.collect { current ->
+                if (current.hasSession) {
+                    workoutNotifier.show(
+                        title = current.title.ifBlank { "Тренировка" },
+                        text = "Подходов: ${current.totalWorkingSets} из ${current.plannedSets}",
+                    )
+                } else {
+                    workoutNotifier.hide()
+                }
+            }
+        }
         tickJob = viewModelScope.launch {
             while (true) {
                 delay(1_000)
@@ -265,23 +282,28 @@ class WorkoutViewModel(
     fun addWarmup(item: WorkoutItemUi, workingWeight: Double) {
         val sessionId = state.value.sessionId ?: return
         if (workingWeight <= 0) return
+        val warmups = WarmupCalculator.sets(
+            workingWeightKg = workingWeight,
+            stepKg = item.exercise.weightStepKg,
+            timed = item.exercise.isTimed,
+            repMax = item.repMax,
+        )
+        if (warmups.isEmpty()) return
         viewModelScope.launch {
-            val step = item.exercise.weightStepKg
-            val half = WeightSuggestionEngine.roundToStep(workingWeight * 0.5, step)
-            val threeQuarters = WeightSuggestionEngine.roundToStep(workingWeight * 0.75, step)
-            val repsLight = if (item.exercise.isTimed) (item.repMax / 2).coerceAtLeast(10) else 10
-            val repsHeavy = if (item.exercise.isTimed) (item.repMax / 2).coerceAtLeast(5) else 5
             val base = item.sets.size
-            repository.logSet(
-                sessionId, item.sessionExerciseId, item.exercise.id, base + 1, half,
-                if (item.exercise.isTimed) 0 else repsLight, null, true,
-                durationSeconds = if (item.exercise.isTimed) repsLight else null,
-            )
-            repository.logSet(
-                sessionId, item.sessionExerciseId, item.exercise.id, base + 2, threeQuarters,
-                if (item.exercise.isTimed) 0 else repsHeavy, null, true,
-                durationSeconds = if (item.exercise.isTimed) repsHeavy else null,
-            )
+            warmups.forEachIndexed { index, warmup ->
+                repository.logSet(
+                    sessionId,
+                    item.sessionExerciseId,
+                    item.exercise.id,
+                    base + index + 1,
+                    warmup.weightKg,
+                    if (item.exercise.isTimed) 0 else warmup.reps,
+                    null,
+                    true,
+                    durationSeconds = if (item.exercise.isTimed) warmup.reps else null,
+                )
+            }
         }
     }
 
@@ -362,6 +384,7 @@ class WorkoutViewModel(
         val sessionId = state.value.sessionId ?: return
         viewModelScope.launch {
             restTimer.skip()
+            workoutNotifier.hide()
             if (repository.finishSession(sessionId, note, feeling)) {
                 if (settings.current.healthAutoExport) {
                     launch(Dispatchers.IO) { health.exportIfGranted() }
@@ -379,6 +402,7 @@ class WorkoutViewModel(
         val sessionId = state.value.sessionId ?: return
         viewModelScope.launch {
             restTimer.skip()
+            workoutNotifier.hide()
             repository.cancelSession(sessionId)
             onDone()
         }

@@ -70,6 +70,7 @@ import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.reminder.ExactAlarms
 import ru.gigagym.app.data.media.previewPhoto
 import ru.gigagym.app.domain.PlateCalculator
+import ru.gigagym.app.domain.WarmupCalculator
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.domain.PainZone
 import ru.gigagym.app.ui.components.AppCard
@@ -621,6 +622,7 @@ private fun WorkoutExerciseCard(
     var editWeight by remember { mutableStateOf(false) }
     var editReps by remember { mutableStateOf(false) }
     var showPlates by remember { mutableStateOf(false) }
+    var showWarmup by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
 
     val timed = item.exercise.isTimed
@@ -871,7 +873,7 @@ private fun WorkoutExerciseCard(
             )
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onWarmup(if (showWeight) weight else 0.0) }) {
+                TextButton(onClick = { showWarmup = true }) {
                     Text("Разминка", style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = onReplace) {
@@ -976,6 +978,50 @@ private fun WorkoutExerciseCard(
             },
             confirmButton = {
                 TextButton(onClick = { showPlates = false }) { Text("Закрыть") }
+            },
+        )
+    }
+    if (showWarmup) {
+        val warmups = WarmupCalculator.sets(
+            workingWeightKg = if (showWeight) weight else 0.0,
+            stepKg = item.exercise.weightStepKg,
+            timed = item.exercise.isTimed,
+            repMax = item.repMax,
+        )
+        AlertDialog(
+            onDismissRequest = { showWarmup = false },
+            title = { Text("Разминка") },
+            text = {
+                Column {
+                    if (warmups.isEmpty()) {
+                        Text("Укажи рабочий вес — и покажу разминочные подходы.")
+                    } else {
+                        Text(
+                            "Перед рабочими подходами:",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        warmups.forEach { warmup ->
+                            Text(
+                                "${warmup.weightKg.format()} кг × ${warmup.reps}" +
+                                    if (item.exercise.isTimed) " с" else "",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = warmups.isNotEmpty(),
+                    onClick = {
+                        showWarmup = false
+                        onWarmup(if (showWeight) weight else 0.0)
+                    },
+                ) { Text("Добавить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWarmup = false }) { Text("Отмена") }
             },
         )
     }

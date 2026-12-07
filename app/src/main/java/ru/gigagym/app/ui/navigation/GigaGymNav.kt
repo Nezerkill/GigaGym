@@ -229,7 +229,13 @@ fun GigaGymNav(
                 val settings by container.settings.state.collectAsStateWithLifecycle()
                 val viewModel: WorkoutViewModel = viewModel(
                     factory = appViewModelFactory {
-                WorkoutViewModel(container.repository, container.settings, container.restTimer, container.health)
+                WorkoutViewModel(
+                    container.repository,
+                    container.settings,
+                    container.restTimer,
+                    container.health,
+                    container.workoutNotifier,
+                )
                     },
                 )
                 WorkoutScreen(

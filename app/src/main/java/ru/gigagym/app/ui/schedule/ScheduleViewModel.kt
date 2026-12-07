@@ -15,8 +15,12 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
+import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.domain.PlanExercise
+import ru.gigagym.app.domain.PlanGenerator
 import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.TrainingGoal
 import java.time.LocalDate
 
 /** Упражнение шаблона вместе с карточкой из базы: имя, единицы, признак времени. */
@@ -149,6 +153,29 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
      * Объединяет упражнение с соседним в суперсет или разъединяет всю группу.
      * Группа — просто номер: упражнения с одинаковым номером идут подряд.
      */
+    /**
+     * Собирает программу под цель и оборудование и раскладывает её по дням,
+     * на которых уже стоят шаблоны (иначе пн/ср/пт). Текущие шаблоны заменяются.
+     */
+    fun generateProgram(equipment: Set<Equipment>, goal: TrainingGoal) {
+        viewModelScope.launch {
+            val days = state.value.dayPlans.mapIndexedNotNull { index, plan ->
+                if (plan != null) index + 1 else null
+            }.ifEmpty { listOf(1, 3, 5) }
+            val catalog = repository.exercisesOnce().map {
+                PlanExercise(
+                    name = it.name,
+                    muscleGroup = it.muscleGroup,
+                    equipment = it.equipment,
+                    isTimed = it.isTimed,
+                    repMin = it.repMin,
+                    repMax = it.repMax,
+                )
+            }
+            repository.applyProgram(PlanGenerator.generate(days, equipment, goal, catalog), days)
+        }
+    }
+
     fun toggleSuperset(item: TemplateExerciseEntity) {
         viewModelScope.launch {
             val items = repository.template(item.templateId)?.sortedItems.orEmpty()
