@@ -87,7 +87,7 @@ fun MuscleBodyDiagram(
 
     BoxWithConstraints(
         modifier = modifier
-            .aspectRatio(0.56f)
+            .aspectRatio(0.62f)
             .semantics { contentDescription = "Карта мышц" },
     ) {
         Canvas(Modifier.fillMaxSize()) {

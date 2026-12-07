@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,10 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +51,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
@@ -68,6 +75,10 @@ fun TodayScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showFinish by remember { mutableStateOf(false) }
+    var bodySide by remember { mutableStateOf(BodySide.FRONT) }
+    var selectedGroup by remember { mutableStateOf<MuscleGroup?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
     // Уведомления отдыха приходят и при погашенном экране — без разрешения их не будет.
@@ -105,6 +116,7 @@ fun TodayScreen(
                 }
             }
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         if (state.loading) {
@@ -126,6 +138,15 @@ fun TodayScreen(
                     plans = state.plans,
                     selected = state.selectedDay,
                     onSelect = viewModel::selectDay,
+                )
+            }
+
+            item {
+                MuscleCard(
+                    side = bodySide,
+                    selected = selectedGroup,
+                    onSideChange = { bodySide = it },
+                    onSelect = { selectedGroup = it },
                 )
             }
 
@@ -298,6 +319,29 @@ fun TodayScreen(
         }
     }
 
+    selectedGroup?.let { group ->
+        MuscleSheet(
+            group = group,
+            exercises = state.catalog.filter { it.muscleGroup == group },
+            plans = state.plans,
+            defaultDay = state.selectedDay,
+            onDismiss = { selectedGroup = null },
+            onAdd = { exercise, day ->
+                viewModel.addExerciseToProgram(exercise.id, day) { result ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (result.alreadyPresent) {
+                                "Уже есть в «${result.templateName}»"
+                            } else {
+                                "Добавлено в «${result.templateName}»"
+                            },
+                        )
+                    }
+                }
+            },
+        )
+    }
+
     if (showFinish) {
         finishWorkoutDialog(
             onDismiss = { showFinish = false },
@@ -305,6 +349,54 @@ fun TodayScreen(
                 showFinish = false
                 viewModel.finishActive(note, feeling, onFinishedSession)
             },
+        )
+    }
+}
+
+@Composable
+private fun MuscleCard(
+    side: BodySide,
+    selected: MuscleGroup?,
+    onSideChange: (BodySide) -> Unit,
+    onSelect: (MuscleGroup) -> Unit,
+) {
+    AppCard {
+        Text("Мышцы", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Нажми на группу, чтобы увидеть упражнения",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = side == BodySide.FRONT,
+                onClick = { onSideChange(BodySide.FRONT) },
+                label = { Text("Спереди") },
+            )
+            FilterChip(
+                selected = side == BodySide.BACK,
+                onClick = { onSideChange(BodySide.BACK) },
+                label = { Text("Сзади") },
+            )
+        }
+        MuscleBodyDiagram(
+            selected = selected,
+            side = side,
+            onSelect = onSelect,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .width(190.dp),
+        )
+        Text(
+            text = selected?.let { "Выбрано: ${it.label}" } ?: "Всего 7 групп мышц",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
         )
     }
 }
