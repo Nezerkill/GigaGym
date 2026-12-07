@@ -131,6 +131,102 @@ class RestTimerTest {
     }
 
     @Test
+    fun `ceil keeps the last partial second and finalizes just after the deadline`() = runTest {
+        val host = FakeHost()
+        var now = 0L
+        val timer = RestTimer(backgroundScope, host) { now }
+        val finished = mutableListOf<Unit>()
+        val job = launch { timer.finished.collect { finished += Unit } }
+
+        timer.start(60, "Жим")
+        now = 44_500
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(16, timer.state.value.remaining)
+
+        timer.start(5, "Жим") // дедлайн 49 500 при текущем now = 44 500
+        now = 49_499
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1, timer.state.value.remaining)
+
+        now = 49_501
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertFalse(timer.state.value.isResting)
+        assertEquals(1, finished.size)
+        job.cancel()
+    }
+
+    @Test
+    fun `refresh recomputes immediately without waiting for a tick`() = runTest {
+        val host = FakeHost()
+        var now = 0L
+        val timer = RestTimer(backgroundScope, host) { now }
+
+        timer.start(60, "Присед")
+        now = 30_000
+        timer.refresh()
+
+        assertEquals(30, timer.state.value.remaining)
+        backgroundScope.coroutineContext.cancelChildren()
+    }
+
+    @Test
+    fun `refresh past the deadline finalizes once`() = runTest {
+        val host = FakeHost()
+        var now = 0L
+        val timer = RestTimer(backgroundScope, host) { now }
+        val finished = mutableListOf<Unit>()
+        val job = launch { timer.finished.collect { finished += Unit } }
+        runCurrent()
+
+        timer.start(5, "Тяга")
+        now = 6_000
+        timer.refresh()
+        runCurrent()
+        timer.refresh()
+        runCurrent()
+
+        assertFalse(timer.state.value.isResting)
+        assertEquals(1, finished.size)
+        job.cancel()
+    }
+
+    @Test
+    fun `refresh without active rest does nothing`() = runTest {
+        val host = FakeHost()
+        val timer = RestTimer(backgroundScope, host) { testScheduler.currentTime }
+        val finished = mutableListOf<Unit>()
+        val job = launch { timer.finished.collect { finished += Unit } }
+        runCurrent()
+
+        timer.refresh()
+        runCurrent()
+
+        assertEquals(RestTimerState(), timer.state.value)
+        assertEquals(0, finished.size)
+        assertEquals(emptyList<String>(), host.calls)
+        job.cancel()
+    }
+
+    @Test
+    fun `added time survives the next tick`() = runTest {
+        val host = FakeHost()
+        val timer = RestTimer(backgroundScope, host) { testScheduler.currentTime }
+
+        timer.start(60, "Становая")
+        advanceTimeBy(10_000)
+        runCurrent()
+        timer.add(30)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(79, timer.state.value.remaining)
+        backgroundScope.coroutineContext.cancelChildren()
+    }
+
+    @Test
     fun `skip without active rest still cancels alarm and hides countdown`() = runTest {
         // Процесс мог умереть во время отдыха: состояние пусто, но уведомление
         // и будильник остались. «Пропустить» из уведомления обязан их убрать.
