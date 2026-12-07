@@ -152,10 +152,13 @@
 ### Проверки
 - `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
   assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL:
-  156 тестов в 23 классах, 0 пропущенных, 0 падений; lint — 0 ошибок
-  (48 warning, 2 hint); собраны debug- и release-APK, R8 +
+  215 тестов в 30 классах, 0 пропущенных, 0 падений; lint — 0 ошибок
+  (53 warning, 2 hint); собраны debug- и release-APK, R8 +
   shrinkResources. Release-APK `app/build/outputs/apk/release/app-release.apk`
-  подписан локальным debug-keystore (подпись проверялась в предыдущем цикле).
+  подписан локальным debug-keystore, `apksigner verify` подтвердил подпись;
+  package `ru.gigagym.app`, versionName `1.1.0`, versionCode `2`.
+- Обновления: 25 тестов машины состояний, 8 — загрузчика и HTTPS-политики,
+  4 — проверки APK/установщика, 6 — настроек; полный suite и lint зелёные.
 - Room schema 3→4: цели, критерии, ручные тесты, история статусов, журнал
   обхватов, `durationSeconds`/`distanceMeters` и `distanceCapable`; миграция
   переносит старые timed-подходы в секунды. JSON-бэкап v5 включает новые
