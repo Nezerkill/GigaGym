@@ -391,51 +391,61 @@ class GymRepository(
     /**
      * Добавляет упражнение в тренировку выбранного дня. Если дня нет в
      * расписании, создаёт шаблон с уникальным именем «Тренировка N» — то же
-     * правило, что в экране «Расписание».
+     * правило, что в экране «Расписание». Чтение и запись идут одной
+     * транзакцией: быстрые повторные тапы не создают второй шаблон дня и
+     * дубликат упражнения.
      */
     suspend fun addExerciseToProgram(exerciseId: Long, dayOfWeek: Int): ProgramAddResult? {
         val day = dayOfWeek.coerceIn(1, 7)
         val exercise = exerciseDao.byId(exerciseId) ?: return null
-        val templates = templateDao.templatesOnce()
-        val existing = templates.firstOrNull { it.dayOfWeek == day }
-        val templateId: Long
-        val templateName: String
-        val created: Boolean
-        if (existing != null) {
-            templateId = existing.id
-            templateName = existing.name
-            created = false
-        } else {
-            val usedNames = templates.mapTo(mutableSetOf()) { it.name }
-            var number = templates.size + 1
-            while ("Тренировка $number" in usedNames) number++
-            templateName = "Тренировка $number"
-            templateId = saveTemplate(
-                WorkoutTemplateEntity(
-                    name = templateName,
-                    dayOfWeek = day,
-                    sortOrder = (templates.maxOfOrNull { it.sortOrder } ?: -1) + 1,
-                ),
-            )
-            created = true
-        }
-        val alreadyPresent = templateDao.items(templateId).any { it.exerciseId == exerciseId }
-        if (!alreadyPresent) {
-            addExerciseToTemplate(
+        val result = db.withTransaction {
+            val templates = templateDao.templatesOnce()
+            val existing = templates.firstOrNull { it.dayOfWeek == day }
+            val templateId: Long
+            val templateName: String
+            val created: Boolean
+            if (existing != null) {
+                templateId = existing.id
+                templateName = existing.name
+                created = false
+            } else {
+                val usedNames = templates.mapTo(mutableSetOf()) { it.name }
+                var number = templates.size + 1
+                while ("Тренировка $number" in usedNames) number++
+                templateName = "Тренировка $number"
+                templateId = templateDao.upsertTemplate(
+                    WorkoutTemplateEntity(
+                        name = templateName,
+                        dayOfWeek = day,
+                        sortOrder = (templates.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+                    ),
+                )
+                created = true
+            }
+            val items = templateDao.items(templateId)
+            val alreadyPresent = items.any { it.exerciseId == exerciseId }
+            if (!alreadyPresent) {
+                templateDao.upsertItem(
+                    TemplateExerciseEntity(
+                        templateId = templateId,
+                        exerciseId = exerciseId,
+                        sortOrder = (items.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+                        sets = 3,
+                        repMin = exercise.repMin,
+                        repMax = exercise.repMax,
+                    ),
+                )
+            }
+            ProgramAddResult(
                 templateId = templateId,
-                exerciseId = exerciseId,
-                sets = 3,
-                repMin = exercise.repMin,
-                repMax = exercise.repMax,
+                templateName = templateName,
+                dayOfWeek = day,
+                createdTemplate = created,
+                alreadyPresent = alreadyPresent,
             )
         }
-        return ProgramAddResult(
-            templateId = templateId,
-            templateName = templateName,
-            dayOfWeek = day,
-            createdTemplate = created,
-            alreadyPresent = alreadyPresent,
-        )
+        notifyChanged()
+        return result
     }
 
     suspend fun updateTemplateItem(item: TemplateExerciseEntity) {

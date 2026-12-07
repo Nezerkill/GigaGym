@@ -3,6 +3,10 @@ package ru.gigagym.app.data.repo
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -122,5 +126,20 @@ class AddToProgramTest {
 
         assertEquals(7, result!!.dayOfWeek)
         assertEquals(7, repository.templates.first().single().template.dayOfWeek)
+    }
+
+    @Test
+    fun concurrentAddsShareTemplateAndDoNotDuplicateExercise() = runBlocking {
+        val exerciseId = seedExercise()
+
+        coroutineScope {
+            (1..8).map {
+                async(Dispatchers.Default) { repository.addExerciseToProgram(exerciseId, 4) }
+            }.awaitAll()
+        }
+
+        val forDay = repository.templates.first().filter { it.template.dayOfWeek == 4 }
+        assertEquals("one template per day", 1, forDay.size)
+        assertEquals("one exercise row", 1, forDay.single().items.size)
     }
 }

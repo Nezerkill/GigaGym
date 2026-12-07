@@ -11,7 +11,7 @@
 
 ### Проверки
 - `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
-  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 220 тестов
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 221 тест
   в 31 классе, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
   release-APK собраны, release подписан локальным debug-keystore
   (`apksigner verify`), `versionCode 3`, `versionName 1.2.0`.
