@@ -354,6 +354,7 @@ fun GigaGymNav(
                             backup = container.backup,
                             health = container.health,
                             context = context.applicationContext,
+                            updates = container.updates,
                         )
                     },
                 )

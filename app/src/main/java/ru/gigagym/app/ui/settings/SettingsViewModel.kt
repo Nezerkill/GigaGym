@@ -22,6 +22,9 @@ import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.data.settings.SettingsState
+import ru.gigagym.app.data.update.InstallLaunch
+import ru.gigagym.app.data.update.UpdateController
+import ru.gigagym.app.data.update.UpdateState
 import java.time.LocalDate
 
 data class HealthUiState(
@@ -39,9 +42,13 @@ class SettingsViewModel(
     private val backup: BackupManager,
     private val health: HealthConnectExporter,
     private val context: Context,
+    private val updates: UpdateController,
 ) : ViewModel() {
 
     val state: StateFlow<SettingsState> = settings.state
+
+    /** Состояние проверки и установки обновлений из GitHub. */
+    val update: StateFlow<UpdateState> = updates.state
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -60,6 +67,28 @@ class SettingsViewModel(
 
     fun notify(message: String) {
         _messages.tryEmit(message)
+    }
+
+    // ------------------------------------------------------------- обновления
+
+    fun checkUpdates() = updates.checkNow()
+
+    fun downloadUpdate() = updates.downloadUpdate()
+
+    fun cancelUpdateDownload() = updates.cancelDownload()
+
+    fun retryUpdate() = updates.retry()
+
+    fun openReleasePage(): Boolean = updates.openReleasePage()
+
+    /** Запускает установку и переводит результат в понятное сообщение. */
+    fun installUpdate() {
+        when (val result = updates.installNow()) {
+            InstallLaunch.Started -> Unit
+            InstallLaunch.PermissionRequired ->
+                _messages.tryEmit("Разреши установку из этого источника и нажми ещё раз")
+            is InstallLaunch.Failed -> _messages.tryEmit(result.message)
+        }
     }
 
     // ------------------------------------------------------------ оформление

@@ -46,8 +46,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
+import java.util.Locale
+import ru.gigagym.app.BuildConfig
 import ru.gigagym.app.data.health.HealthAvailability
 import ru.gigagym.app.data.model.ThemeMode
+import ru.gigagym.app.data.update.UpdateState
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
@@ -55,15 +59,16 @@ import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
+import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.util.Dates
-import java.time.LocalDate
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val health by viewModel.healthState.collectAsStateWithLifecycle()
+    val update by viewModel.update.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
@@ -395,15 +400,32 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             item { SectionTitle("О приложении") }
             item {
                 AppCard {
-                    Text("GigaGym 1.0", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "GigaGym ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Офлайн-дневник тренировок. Данные не уходят в сеть. Фото — свои, " +
-                            "иллюстрации и тексты — материалы проекта.",
+                        "Офлайн-дневник тренировок. Данные и фото не уходят в сеть: " +
+                            "для обновлений приложение обращается только к GitHub.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(12.dp))
+                    UpdateBlock(
+                        state = update,
+                        onCheck = viewModel::checkUpdates,
+                        onDownload = viewModel::downloadUpdate,
+                        onCancel = viewModel::cancelUpdateDownload,
+                        onRetry = viewModel::retryUpdate,
+                        onInstall = viewModel::installUpdate,
+                        onOpenRelease = {
+                            if (!viewModel.openReleasePage()) {
+                                viewModel.notify("Не удалось открыть страницу релиза")
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         "Единицы: килограммы, секунды, километры.",
                         style = MaterialTheme.typography.bodySmall,
@@ -464,6 +486,138 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         )
     }
 }
+
+@Composable
+private fun UpdateBlock(
+    state: UpdateState,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onInstall: () -> Unit,
+    onOpenRelease: () -> Unit,
+) {
+    val hintStyle = MaterialTheme.typography.bodySmall
+    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
+    when (state) {
+        UpdateState.Idle -> {
+            Text(
+                "Обновления проверяются при запуске, но не чаще раза в сутки.",
+                style = hintStyle,
+                color = hintColor,
+            )
+            Spacer(Modifier.height(8.dp))
+            QuietButton(
+                text = "Проверить обновления",
+                onClick = onCheck,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        UpdateState.Checking -> {
+            Text("Проверяем обновления…", style = hintStyle, color = hintColor)
+            Spacer(Modifier.height(8.dp))
+            QuietButton(
+                text = "Проверить обновления",
+                onClick = onCheck,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = false,
+            )
+        }
+
+        is UpdateState.UpToDate -> {
+            Text("Установлена последняя версия.", style = hintStyle, color = hintColor)
+            Spacer(Modifier.height(8.dp))
+            QuietButton(
+                text = "Проверить ещё раз",
+                onClick = onCheck,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        is UpdateState.Available -> {
+            Text(
+                "Доступна версия ${state.release.versionName}.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                "Скачай обновление — установку подтвердишь в системном окне.",
+                style = hintStyle,
+                color = hintColor,
+            )
+            Spacer(Modifier.height(8.dp))
+            BigButton(
+                text = "Скачать ${state.release.versionName}",
+                onClick = onDownload,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextAction(text = "Что нового", onClick = onOpenRelease)
+        }
+
+        is UpdateState.Downloading -> {
+            Text(
+                "Скачиваем версию ${state.release.versionName}…",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                downloadProgressText(state.bytes, state.totalBytes),
+                style = hintStyle,
+                color = hintColor,
+            )
+            Spacer(Modifier.height(8.dp))
+            QuietButton(
+                text = "Отменить",
+                onClick = onCancel,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        is UpdateState.ReadyToInstall -> {
+            Text(
+                "Версия ${state.release.versionName} скачана и проверена.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                "Откроется системный установщик — подтверди установку.",
+                style = hintStyle,
+                color = hintColor,
+            )
+            Spacer(Modifier.height(8.dp))
+            BigButton(
+                text = "Установить",
+                onClick = onInstall,
+                modifier = Modifier.fillMaxWidth(),
+                tonal = true,
+            )
+            TextAction(text = "Открыть страницу релиза", onClick = onOpenRelease)
+        }
+
+        is UpdateState.Error -> {
+            Text(
+                state.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(Modifier.height(8.dp))
+            BigButton(
+                text = "Повторить",
+                onClick = onRetry,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private fun downloadProgressText(bytes: Long, totalBytes: Long?): String =
+    if (totalBytes != null && totalBytes > 0L) {
+        val percent = (bytes * 100 / totalBytes).toInt().coerceIn(0, 100)
+        "$percent% — ${megabytes(bytes)} из ${megabytes(totalBytes)}"
+    } else {
+        "Скачано ${megabytes(bytes)}"
+    }
+
+private fun megabytes(bytes: Long): String =
+    String.format(Locale.ROOT, "%.1f МБ", bytes / (1024.0 * 1024.0))
 
 private fun openHealthConnectStore(context: Context, viewModel: SettingsViewModel) {
     val packageId = "com.google.android.apps.healthdata"
