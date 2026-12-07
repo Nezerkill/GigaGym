@@ -1,28 +1,78 @@
 package ru.gigagym.app.domain
 
+import ru.gigagym.app.data.model.Equipment
+import ru.gigagym.app.data.model.MuscleGroup
+
 /**
- * Разминочная лестница перед рабочими подходами: половина и три четверти
- * рабочего веса с большим числом повторов. Округляется до шага упражнения,
- * поэтому вес собирается из реальных блинов.
+ * Разминочная лестница перед рабочими подходами. Вес никогда не опускается
+ * ниже грифа (для штанги сначала идёт пустой гриф), округляется до шага
+ * упражнения и не повторяется.
  */
 object WarmupCalculator {
 
     data class WarmupSet(val weightKg: Double, val reps: Int)
+
+    /**
+     * Разминка нужна тяжёлым базовым движениям, а не изоляции, прессу,
+     * икрам и кардио. Правило простое: крупная группа + свободный вес или
+     * тяжёлый тренажёр.
+     */
+    fun needsWarmup(
+        equipment: Equipment,
+        group: MuscleGroup,
+        isTimed: Boolean,
+    ): Boolean {
+        if (isTimed) return false
+        return when (equipment) {
+            Equipment.BARBELL -> group in setOf(
+                MuscleGroup.LEGS,
+                MuscleGroup.BACK,
+                MuscleGroup.CHEST,
+                MuscleGroup.SHOULDERS,
+            )
+            Equipment.MACHINE -> group in setOf(
+                MuscleGroup.LEGS,
+                MuscleGroup.BACK,
+                MuscleGroup.CHEST,
+            )
+            Equipment.DUMBBELL -> group in setOf(
+                MuscleGroup.LEGS,
+                MuscleGroup.CHEST,
+                MuscleGroup.BACK,
+            )
+            Equipment.CABLE, Equipment.BODYWEIGHT, Equipment.OTHER -> false
+        }
+    }
 
     fun sets(
         workingWeightKg: Double,
         stepKg: Double,
         timed: Boolean = false,
         repMax: Int = 12,
+        minWeightKg: Double = 0.0,
+        includeBar: Boolean = false,
     ): List<WarmupSet> {
         if (workingWeightKg <= 0.0) return emptyList()
-        val light = WeightSuggestionEngine.roundToStep(workingWeightKg * 0.5, stepKg)
-        val heavy = WeightSuggestionEngine.roundToStep(workingWeightKg * 0.75, stepKg)
+        // Рабочий вес не выше грифа: разминаться нечем, это и есть пустой гриф.
+        if (includeBar && minWeightKg > 0.0 && workingWeightKg <= minWeightKg) return emptyList()
+
         val repsLight = if (timed) (repMax / 2).coerceAtLeast(10) else 10
         val repsHeavy = if (timed) (repMax / 2).coerceAtLeast(5) else 5
-        return listOf(
-            WarmupSet(light, repsLight),
-            WarmupSet(heavy, repsHeavy),
+        val light = WeightSuggestionEngine.roundToStep(
+            maxOf(workingWeightKg * 0.5, minWeightKg),
+            stepKg,
         )
+        val heavy = WeightSuggestionEngine.roundToStep(
+            maxOf(workingWeightKg * 0.75, minWeightKg),
+            stepKg,
+        )
+
+        return buildList {
+            if (includeBar && minWeightKg > 0.0) add(WarmupSet(minWeightKg, repsLight))
+            add(WarmupSet(light, repsLight))
+            add(WarmupSet(heavy, repsHeavy))
+        }
+            .distinctBy { it.weightKg }
+            .sortedBy { it.weightKg }
     }
 }

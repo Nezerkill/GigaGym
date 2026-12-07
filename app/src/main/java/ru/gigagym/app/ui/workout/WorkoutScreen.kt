@@ -873,8 +873,15 @@ private fun WorkoutExerciseCard(
             )
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { showWarmup = true }) {
-                    Text("Разминка", style = MaterialTheme.typography.bodySmall)
+                if (WarmupCalculator.needsWarmup(
+                        item.exercise.equipment,
+                        item.exercise.muscleGroup,
+                        item.exercise.isTimed,
+                    )
+                ) {
+                    TextButton(onClick = { showWarmup = true }) {
+                        Text("Разминка", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 TextButton(onClick = onReplace) {
                     Text("Заменить", style = MaterialTheme.typography.bodySmall)
@@ -982,11 +989,18 @@ private fun WorkoutExerciseCard(
         )
     }
     if (showWarmup) {
+        val barKg = if (item.exercise.equipment == ru.gigagym.app.data.model.Equipment.BARBELL) {
+            item.exercise.barWeightKg ?: 20.0
+        } else {
+            0.0
+        }
         val warmups = WarmupCalculator.sets(
             workingWeightKg = if (showWeight) weight else 0.0,
             stepKg = item.exercise.weightStepKg,
             timed = item.exercise.isTimed,
             repMax = item.repMax,
+            minWeightKg = barKg,
+            includeBar = barKg > 0.0,
         )
         AlertDialog(
             onDismissRequest = { showWarmup = false },

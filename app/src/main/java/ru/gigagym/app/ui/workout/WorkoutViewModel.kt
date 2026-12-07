@@ -24,6 +24,7 @@ import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.health.HealthConnectExporter
+import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.reminder.RestTimer
 import ru.gigagym.app.data.reminder.RestTimerState
@@ -282,11 +283,26 @@ class WorkoutViewModel(
     fun addWarmup(item: WorkoutItemUi, workingWeight: Double) {
         val sessionId = state.value.sessionId ?: return
         if (workingWeight <= 0) return
+        if (!WarmupCalculator.needsWarmup(
+                item.exercise.equipment,
+                item.exercise.muscleGroup,
+                item.exercise.isTimed,
+            )
+        ) {
+            return
+        }
+        val barKg = if (item.exercise.equipment == Equipment.BARBELL) {
+            item.exercise.barWeightKg ?: 20.0
+        } else {
+            0.0
+        }
         val warmups = WarmupCalculator.sets(
             workingWeightKg = workingWeight,
             stepKg = item.exercise.weightStepKg,
             timed = item.exercise.isTimed,
             repMax = item.repMax,
+            minWeightKg = barKg,
+            includeBar = barKg > 0.0,
         )
         if (warmups.isEmpty()) return
         viewModelScope.launch {

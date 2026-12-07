@@ -3,6 +3,8 @@ package ru.gigagym.app.domain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.gigagym.app.data.model.Equipment
+import ru.gigagym.app.data.model.MuscleGroup
 
 class WarmupCalculatorTest {
 
@@ -38,5 +40,52 @@ class WarmupCalculatorTest {
     fun `без рабочего веса разминки нет`() {
         assertTrue(WarmupCalculator.sets(0.0, 2.5).isEmpty())
         assertTrue(WarmupCalculator.sets(-5.0, 2.5).isEmpty())
+    }
+
+    @Test
+    fun `для штанги разминка начинается с пустого грифа`() {
+        val sets = WarmupCalculator.sets(
+            workingWeightKg = 100.0,
+            stepKg = 2.5,
+            minWeightKg = 20.0,
+            includeBar = true,
+        )
+
+        assertEquals(listOf(20.0, 50.0, 75.0), sets.map { it.weightKg })
+    }
+
+    @Test
+    fun `вес не опускается ниже грифа и не повторяется`() {
+        val sets = WarmupCalculator.sets(
+            workingWeightKg = 25.0,
+            stepKg = 2.5,
+            minWeightKg = 20.0,
+            includeBar = true,
+        )
+
+        assertEquals(listOf(20.0), sets.map { it.weightKg })
+    }
+
+    @Test
+    fun `рабочий вес на пустом грифе не требует разминки`() {
+        assertTrue(
+            WarmupCalculator.sets(
+                workingWeightKg = 20.0,
+                stepKg = 2.5,
+                minWeightKg = 20.0,
+                includeBar = true,
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `разминка предлагается только тяжёлым базовым движениям`() {
+        assertTrue(WarmupCalculator.needsWarmup(Equipment.BARBELL, MuscleGroup.LEGS, false))
+        assertTrue(WarmupCalculator.needsWarmup(Equipment.MACHINE, MuscleGroup.CHEST, false))
+        assertTrue(WarmupCalculator.needsWarmup(Equipment.DUMBBELL, MuscleGroup.BACK, false))
+        assertTrue(!WarmupCalculator.needsWarmup(Equipment.BARBELL, MuscleGroup.ARMS, false))
+        assertTrue(!WarmupCalculator.needsWarmup(Equipment.CABLE, MuscleGroup.CHEST, false))
+        assertTrue(!WarmupCalculator.needsWarmup(Equipment.MACHINE, MuscleGroup.CALVES, false))
+        assertTrue(!WarmupCalculator.needsWarmup(Equipment.BARBELL, MuscleGroup.LEGS, true))
     }
 }
