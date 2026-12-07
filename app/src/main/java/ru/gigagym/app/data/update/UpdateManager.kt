@@ -2,9 +2,6 @@ package ru.gigagym.app.data.update
 
 import java.io.File
 import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -48,7 +45,7 @@ class UpdateManager(
     init {
         val cached = store.cachedRelease()
         val cachedIsNewer = cached != null && compareVersions(cached.versionName, installedVersionName) == 1
-        knownRelease = cached.takeIf { cachedIsNewer }
+        knownRelease = if (cachedIsNewer) cached else null
         val lastCheck = store.lastCheckMillis()
         _state = MutableStateFlow(
             when {
@@ -130,10 +127,15 @@ class UpdateManager(
         val release = try {
             source.latest()
         } catch (error: CancellationException) {
+            // Отменённая проверка не должна оставлять экран в «Проверяем…».
+            _state.value = previous
             throw error
         } catch (error: Exception) {
             _state.value = if (manual) {
-                UpdateState.Error(error.userMessage(), RetryAction.CHECK)
+                UpdateState.Error(
+                    error.userMessage("Не удалось проверить обновления"),
+                    RetryAction.CHECK,
+                )
             } else {
                 previous
             }
@@ -190,11 +192,22 @@ class UpdateManager(
                 }
             }
         } catch (error: CancellationException) {
+            // Отмена на уровне scope (выход из приложения) тоже не должна
+            // оставлять недокачанный файл до следующей проверки.
+            synchronized(lock) {
+                if (downloadFile === destination) {
+                    destination.delete()
+                    downloadFile = null
+                }
+            }
             throw error
         } catch (error: Exception) {
             destination.delete()
             updateIfActive(active) {
-                _state.value = UpdateState.Error(error.userMessage(), RetryAction.DOWNLOAD)
+                _state.value = UpdateState.Error(
+                    error.userMessage("Не удалось скачать обновление"),
+                    RetryAction.DOWNLOAD,
+                )
             }
         } finally {
             synchronized(lock) {
@@ -244,10 +257,9 @@ class UpdateManager(
         }
     }
 
-    private fun Throwable.userMessage(): String = when (this) {
-        is UpdateException -> message ?: NO_CONNECTION_MESSAGE
-        is UnknownHostException, is ConnectException, is SocketTimeoutException, is IOException ->
-            NO_CONNECTION_MESSAGE
-        else -> NO_CONNECTION_MESSAGE
+    private fun Throwable.userMessage(fallback: String): String = when (this) {
+        is UpdateException -> message ?: fallback
+        is IOException -> NO_CONNECTION_MESSAGE
+        else -> fallback
     }
 }

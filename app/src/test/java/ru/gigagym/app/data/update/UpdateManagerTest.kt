@@ -355,6 +355,22 @@ class UpdateManagerTest {
         advanceUntilIdle()
 
         assertTrue(states.none { it is UpdateState.Error })
+        // Проверка не должна навсегда оставить «Проверяем…».
+        assertEquals(UpdateState.Idle, manager.state.value)
+    }
+
+    @Test
+    fun `unexpected check failure uses a generic message`() = runTest {
+        val source = FakeSource(error = IllegalStateException("bug"))
+
+        val manager = manager(source = source)
+        manager.checkNow()
+        advanceUntilIdle()
+
+        assertEquals(
+            UpdateState.Error("Не удалось проверить обновления", RetryAction.CHECK),
+            manager.state.value,
+        )
     }
 
     @Test
@@ -412,6 +428,21 @@ class UpdateManagerTest {
             manager.state.value,
         )
         assertFalse(downloader.destination!!.exists())
+    }
+
+    @Test
+    fun `unexpected download failure uses a generic message`() = runTest {
+        val store = FakeStore(lastCheck = NOW, cached = RELEASE_1_1)
+        val downloader = FakeDownloader(error = IllegalStateException("bug"))
+
+        val manager = manager(store = store, downloader = downloader)
+        manager.downloadUpdate()
+        advanceUntilIdle()
+
+        assertEquals(
+            UpdateState.Error("Не удалось скачать обновление", RetryAction.DOWNLOAD),
+            manager.state.value,
+        )
     }
 
     @Test
