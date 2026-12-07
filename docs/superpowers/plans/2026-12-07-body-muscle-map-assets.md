@@ -28,7 +28,7 @@
    сопоставление пикселя маски группе.
 6. [x] Полный прогон `testDebugUnitTest assembleDebug lintDebug assembleRelease`,
    проверка подписи APK.
-7. [ ] Обновить `CHANGELOG.md`, версия `1.3.0` (`versionCode 4`), коммит,
+7. [x] Обновить `CHANGELOG.md`, версия `1.3.0` (`versionCode 4`), коммит,
    push и GitHub Release.
 
 ## Проверки
