@@ -1,5 +1,7 @@
 package ru.gigagym.app.ui.workout
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -20,6 +26,7 @@ import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
@@ -43,6 +50,7 @@ import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 private data class ExerciseSummary(
     val exerciseId: Long,
@@ -70,6 +78,7 @@ fun WorkoutSummaryScreen(
     onOpenHistory: () -> Unit,
 ) {
     val container = rememberAppContainer()
+    val context = LocalContext.current
     val data by produceState<SummaryData?>(initialValue = null, key1 = sessionId) {
         // produceState по умолчанию живёт на главном потоке, а здесь разбирается
         // вся история тренировок — уводим расчёт на Default, чтобы не морозить UI.
@@ -118,7 +127,18 @@ fun WorkoutSummaryScreen(
     }
 
     Scaffold(
-        topBar = { ScreenTopBar(title = "Итог тренировки") },
+        topBar = {
+            ScreenTopBar(
+                title = "Итог тренировки",
+                actions = {
+                    data?.let { summary ->
+                        IconButton(onClick = { shareSummary(context, summary) }) {
+                            Icon(Icons.Filled.Share, contentDescription = "Поделиться итогом")
+                        }
+                    }
+                },
+            )
+        },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         val summary = data
@@ -279,4 +299,28 @@ fun WorkoutSummaryScreen(
             }
         }
     }
+}
+
+/** Текстовая сводка через системный Share: без сети и без сервера. */
+private fun shareSummary(context: Context, summary: SummaryData) {
+    val date = Instant.ofEpochMilli(summary.session.session.startedAt)
+        .atZone(ZoneId.systemDefault()).toLocalDate()
+    val text = buildString {
+        appendLine("GigaGym · ${Dates.full(date)}")
+        appendLine(summary.session.session.title)
+        appendLine(
+            "${summary.workingSets.plural(Plurals.sets)} · ${summary.durationMinutes} мин · " +
+                "${summary.volumeKg.roundToInt()} кг",
+        )
+        if (summary.records > 0) appendLine("Рекордов: ${summary.records}")
+        if (summary.exercises.isNotEmpty()) {
+            appendLine()
+            summary.exercises.forEach { appendLine("${it.name}: ${it.summary}") }
+        }
+    }
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text.trimEnd())
+    }
+    context.startActivity(Intent.createChooser(send, "Поделиться тренировкой"))
 }

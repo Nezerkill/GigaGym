@@ -107,7 +107,9 @@ fun WorkoutScreen(
 
     var showFinish by remember { mutableStateOf(false) }
     var showCancel by remember { mutableStateOf(false) }
+    var showGeneralWarmup by rememberSaveable { mutableStateOf(true) }
     var editingSet by remember { mutableStateOf<WorkSetUi?>(null) }
+    var editingNote by remember { mutableStateOf<WorkoutItemUi?>(null) }
     var askedExactAlarm by remember { mutableStateOf(false) }
     val rest by viewModel.rest.collectAsStateWithLifecycle()
     val exactAlarmLauncher = rememberLauncherForActivityResult(
@@ -153,6 +155,9 @@ fun WorkoutScreen(
                     val result = snackbar.showSnackbar("Подход удалён", actionLabel = "Отменить")
                     if (result == SnackbarResult.ActionPerformed) viewModel.restoreSet(event.set)
                 }
+                is WorkoutEvent.PersonalRecord -> snackbar.showSnackbar(
+                    "Новый рекорд: ${event.exercise} · ${event.weightKg.format()} кг × ${event.reps}",
+                )
             }
         }
     }
@@ -224,6 +229,15 @@ fun WorkoutScreen(
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (showGeneralWarmup) {
+                    item(key = "general-warmup") {
+                        GeneralWarmupCard(
+                            onStartTimer = { viewModel.startWarmupTimer() },
+                            onDone = { showGeneralWarmup = false },
+                        )
+                    }
+                }
+
                 if (state.deloadActive) {
                     item {
                         AppCard(containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
@@ -264,6 +278,7 @@ fun WorkoutScreen(
                             onWarmup = { weight -> viewModel.addWarmup(item, weight) },
                             onDeleteSet = viewModel::deleteSet,
                             onEditSet = { editingSet = it },
+                            onEditNote = { editingNote = it },
                             availablePlates = plateWeightsKg.sortedDescending(),
                             onReplace = { pickerForReplace = item.sessionExerciseId },
                             onOpenDetail = { onOpenExercise(item.exercise.id) },
@@ -379,6 +394,33 @@ fun WorkoutScreen(
             onConfirm = { weight, reps, rir, note ->
                 editingSet = null
                 viewModel.editSet(set.id, weight, reps, rir, note)
+            },
+        )
+    }
+
+    editingNote?.let { item ->
+        var note by remember(item.sessionExerciseId) { mutableStateOf(item.note) }
+        AlertDialog(
+            onDismissRequest = { editingNote = null },
+            title = { Text("Заметка · ${item.exercise.name}") },
+            text = {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    label = { Text("Техника, ощущения, настройки тренажёра") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setExerciseNote(item, note)
+                    editingNote = null
+                }) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingNote = null }) { Text("Отмена") }
             },
         )
     }
@@ -592,6 +634,7 @@ private fun WorkoutExerciseCard(
     onWarmup: (Double) -> Unit,
     onDeleteSet: (Long) -> Unit,
     onEditSet: (WorkSetUi) -> Unit,
+    onEditNote: (WorkoutItemUi) -> Unit,
     availablePlates: List<Double>,
     onReplace: () -> Unit,
     onOpenDetail: () -> Unit,
@@ -726,14 +769,15 @@ private fun WorkoutExerciseCard(
             }
         }
 
-        if (item.note.isNotBlank()) {
-            Text(
-                item.note,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
+        Text(
+            text = item.note.ifBlank { "Добавить заметку к упражнению" },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onEditNote(item) }
+                .padding(top = 6.dp),
+        )
 
         if (item.sets.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -1134,5 +1178,33 @@ private fun vibrate(context: Context) {
     } else {
         @Suppress("DEPRECATION")
         vibrator.vibrate(500)
+    }
+}
+
+/** Короткая общая разминка в начале тренировки, вместо разминки на каждое упражнение. */
+@Composable
+private fun GeneralWarmupCard(onStartTimer: () -> Unit, onDone: () -> Unit) {
+    AppCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+        Text(
+            "Общая разминка · 5–10 мин",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "3–5 мин лёгкого кардио, суставная гимнастика и 1–2 лёгких подхода " +
+                "первого упражнения. Дальше тяжёлые базовые можно добить разминочной лестницей.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onStartTimer) {
+                Text("Таймер 5 мин", style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onDone) {
+                Text("Готово", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }

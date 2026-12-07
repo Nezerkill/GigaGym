@@ -25,6 +25,7 @@ import ru.gigagym.app.data.settings.SettingsState
 import ru.gigagym.app.data.update.InstallLaunch
 import ru.gigagym.app.data.update.UpdateController
 import ru.gigagym.app.data.update.UpdateState
+import ru.gigagym.app.domain.format
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
 import java.time.LocalDate
@@ -59,6 +60,8 @@ class SettingsViewModel(
     val healthState: StateFlow<HealthUiState> = _health.asStateFlow()
 
     val healthPermissions: Set<String> get() = health.permissions
+
+    val healthReadPermissions: Set<String> get() = health.readPermissions
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -118,6 +121,27 @@ class SettingsViewModel(
 
     fun setHealthAutoExport(value: Boolean) =
         settings.update { it.copy(healthAutoExport = value) }
+
+    /** Читает сон/шаги/пульс, подтягивает вес и публикует оценку готовности. */
+    fun importHealth() {
+        viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                runCatching { health.snapshot() }.getOrNull()
+            }
+            val weight = withContext(Dispatchers.IO) {
+                runCatching { health.importLatestWeight() }.getOrNull()
+            }
+            val text = buildString {
+                append("Готовность ${snapshot?.readiness ?: "—"}")
+                snapshot?.sleepMinutes?.let { append(" · сон ${it / 60} ч ${it % 60} мин") }
+                snapshot?.steps?.let { append(" · шаги $it") }
+                snapshot?.restingHeartRate?.let { append(" · пульс покоя $it") }
+                if (weight != null) append(" · вес ${weight.format()} кг")
+            }
+            _health.update { it.copy(result = text) }
+            _messages.emit(text)
+        }
+    }
 
     // ----------------------------------------------------------- напоминания
 

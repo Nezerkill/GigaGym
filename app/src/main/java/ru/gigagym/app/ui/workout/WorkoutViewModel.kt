@@ -32,6 +32,7 @@ import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.data.settings.AppSettings
+import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.PainMark
 import ru.gigagym.app.domain.PainTracking
@@ -94,6 +95,7 @@ data class WorkoutItemUi(
     val replacedFromName: String?,
     val startWeightKg: Double?,
     val supersetGroup: Int? = null,
+    val bestE1rmKg: Double? = null,
     val isSkipped: Boolean = false,
 ) {
     val workingSets: List<WorkSetUi> = sets.filter { !it.isWarmup }
@@ -129,6 +131,11 @@ sealed interface WorkoutEvent {
     data object RestFinished : WorkoutEvent
     data class Failed(val message: String) : WorkoutEvent
     data class SetDeleted(val set: SetLogEntity) : WorkoutEvent
+    data class PersonalRecord(
+        val exercise: String,
+        val weightKg: Double,
+        val reps: Int,
+    ) : WorkoutEvent
 }
 
 private data class Core(
@@ -277,6 +284,14 @@ class WorkoutViewModel(
                 distanceMeters = distanceMeters,
             )
             if (!isWarmup && remainingAfter > 0) restTimer.start(item.restSeconds, item.exercise.name)
+            // Живой рекорд: сравниваем оценку 1RM нового подхода с лучшим за всю историю.
+            if (!isWarmup && reps > 0 && durationSeconds == null && distanceMeters == null) {
+                val newE1rm = Metrics.epley1Rm(weightKg, reps)
+                val best = item.bestE1rmKg
+                if (best != null && newE1rm > best + 0.05) {
+                    _events.tryEmit(WorkoutEvent.PersonalRecord(item.exercise.name, weightKg, reps))
+                }
+            }
         }
     }
 
@@ -335,6 +350,10 @@ class WorkoutViewModel(
         viewModelScope.launch { repository.restoreSet(set) }
     }
 
+    fun setExerciseNote(item: WorkoutItemUi, note: String) {
+        viewModelScope.launch { repository.updateSessionExerciseNote(item.sessionExerciseId, note) }
+    }
+
     fun editSet(setId: Long, weightKg: Double, reps: Int, rir: RirLevel?, note: String) {
         viewModelScope.launch {
             repository.updateSet(setId, weightKg, reps, rir, note)
@@ -343,6 +362,11 @@ class WorkoutViewModel(
 
     fun skipRest() {
         restTimer.skip()
+    }
+
+    /** Таймер общей разминки перед тренировкой. */
+    fun startWarmupTimer(seconds: Int = 300) {
+        restTimer.start(seconds, "Общая разминка")
     }
 
     fun addRest(seconds: Int) {
@@ -489,6 +513,11 @@ class WorkoutViewModel(
                 replacedFromName = item.replacedFromExerciseId?.let { exerciseById[it]?.name },
                 startWeightKg = startWeights[exercise.id],
                 supersetGroup = item.supersetGroup,
+                bestE1rmKg = Metrics.exerciseRecord(
+                    exerciseId = exercise.id,
+                    history = historyForExercise,
+                    isTimed = exercise.isTimed,
+                )?.bestE1rmKg,
                 isSkipped = item.isSkipped,
             )
         }

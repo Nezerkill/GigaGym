@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -15,6 +16,7 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.health.HealthConnectExporter
+import ru.gigagym.app.data.health.HealthSnapshot
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.data.repo.ProgramAddResult
@@ -79,6 +81,25 @@ class TodayViewModel(
     private val settings: AppSettings,
     private val health: HealthConnectExporter,
 ) : ViewModel() {
+
+    private val _healthSnapshot = MutableStateFlow<HealthSnapshot?>(null)
+    val healthSnapshot: StateFlow<HealthSnapshot?> = _healthSnapshot.asStateFlow()
+
+    init {
+        refreshHealth()
+    }
+
+    /**
+     * Сон, шаги, пульс покоя и вес из Health Connect, если разрешения выданы.
+     * Свежий вес попутно записывается в дневник веса (upsert по дню).
+     */
+    fun refreshHealth() {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (health.grantedReadPermissions().isEmpty()) return@launch
+            runCatching { health.importLatestWeight() }
+            _healthSnapshot.value = runCatching { health.snapshot() }.getOrNull()
+        }
+    }
 
     /** Снимок базовых списков: чтобы не смешивать их в одном combine. */
     private data class Base(

@@ -17,6 +17,7 @@ import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.MuscleGroupVolume
+import ru.gigagym.app.domain.TrainingLoad
 import ru.gigagym.app.domain.WeeklyVolume
 import java.time.LocalDate
 
@@ -50,6 +51,8 @@ data class ProgressUiState(
     val totalVolumeKg: Double = 0.0,
     /** Объём текущей недели по группам мышц. */
     val muscleVolume: List<MuscleGroupVolume> = emptyList(),
+    /** Острая/хроническая нагрузка и ACWR за 4 недели. */
+    val trainingLoad: TrainingLoad? = null,
 )
 
 class ProgressViewModel(
@@ -113,6 +116,7 @@ class ProgressViewModel(
                 groupOf = { id -> exerciseById[id]?.muscleGroup },
                 today = today,
             ),
+            trainingLoad = Metrics.trainingLoad(results, today),
         )
     }
         // Рекорды и недельный объём пересчитываются по всей истории: с главного

@@ -28,6 +28,36 @@ data class MuscleGroupVolume(
     val sets: Int,
 )
 
+/** Зона отношения острой и хронической нагрузки (ACWR). */
+enum class LoadZone(val label: String, val hint: String) {
+    UNDERTRAINED("Недогруз", "Можно добавить объём"),
+    OPTIMAL("Норма", "Нагрузка сбалансирована"),
+    ELEVATED("Повышенная", "Следи за восстановлением"),
+    HIGH("Высокий риск", "Объём вырос резко — снизь или отдохни"),
+}
+
+/**
+ * Нагрузка по Foster: острая (7 дней) и хроническая (среднее за 28 дней)
+ * нагрузка, их отношение ACWR, монотонность и напряжение.
+ */
+data class TrainingLoad(
+    val acuteKg: Double,
+    val chronicWeeklyKg: Double,
+    val ratio: Double?,
+    val monotony: Double?,
+    val strainKg: Double?,
+) {
+    val zone: LoadZone?
+        get() = ratio?.let {
+            when {
+                it < 0.8 -> LoadZone.UNDERTRAINED
+                it <= 1.3 -> LoadZone.OPTIMAL
+                it <= 1.5 -> LoadZone.ELEVATED
+                else -> LoadZone.HIGH
+            }
+        }
+}
+
 object Metrics {
 
     /** Формула Эпли: расчётный максимум на один повтор. */
@@ -82,6 +112,35 @@ object Metrics {
                 sessions = daySessions.size,
             )
         }
+    }
+
+    /**
+     * Нагрузка за последние 28 дней: ACWR = объём за 7 дней / средний недельный
+     * объём за 28 дней. Монотонность — среднее дневное деление на разброс,
+     * напряжение — недельный объём, умноженный на монотонность.
+     */
+    fun trainingLoad(sessions: List<SessionResult>, today: LocalDate): TrainingLoad? {
+        if (sessions.isEmpty()) return null
+        val start = today.minusDays(27)
+        val daily = DoubleArray(28)
+        sessions.forEach { session ->
+            val index = java.time.temporal.ChronoUnit.DAYS.between(start, session.date).toInt()
+            if (index in 0..27) daily[index] += session.totalVolumeKg
+        }
+        val acute = daily.takeLast(7).sum()
+        val chronicWeekly = daily.sum() / 4.0
+        val ratio = if (chronicWeekly > 0.0) acute / chronicWeekly else null
+        val week = daily.takeLast(7)
+        val mean = week.average()
+        val deviation = kotlin.math.sqrt(week.map { (it - mean) * (it - mean) }.average())
+        val monotony = if (deviation > 0.0) mean / deviation else null
+        return TrainingLoad(
+            acuteKg = acute,
+            chronicWeeklyKg = chronicWeekly,
+            ratio = ratio,
+            monotony = monotony,
+            strainKg = monotony?.let { acute * it },
+        )
     }
 
     /**

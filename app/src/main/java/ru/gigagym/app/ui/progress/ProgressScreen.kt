@@ -47,8 +47,10 @@ import ru.gigagym.app.data.backup.CARDIO_TYPES
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
+import ru.gigagym.app.domain.LoadZone
 import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.MuscleGroupVolume
+import ru.gigagym.app.domain.TrainingLoad
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BarChart
@@ -167,6 +169,9 @@ fun ProgressScreen(
 
             item { SectionTitle("Объём по группам мышц") }
             item { MuscleGroupVolumeCard(state.muscleVolume) }
+
+            item { SectionTitle("Нагрузка и восстановление") }
+            item { TrainingLoadCard(state.trainingLoad) }
 
             item { SectionTitle("Кардио") }
             item {
@@ -622,6 +627,55 @@ private fun WeeklyVolumeCard(state: ProgressUiState) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun TrainingLoadCard(load: TrainingLoad?) {
+    AppCard {
+        Text("ACWR · острая / хроническая нагрузка", style = MaterialTheme.typography.titleMedium)
+        val ratio = load?.ratio
+        if (ratio == null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Нужно несколько тренировок за последние 4 недели, чтобы оценить нагрузку.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@AppCard
+        }
+        Spacer(Modifier.height(6.dp))
+        val zone = load.zone
+        Text(
+            "${ratio.format()} · ${zone?.label.orEmpty()}",
+            style = MaterialTheme.typography.headlineSmall,
+            color = when (zone) {
+                LoadZone.HIGH -> MaterialTheme.colorScheme.error
+                LoadZone.ELEVATED -> MaterialTheme.colorScheme.tertiary
+                LoadZone.OPTIMAL -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        Text(
+            zone?.hint.orEmpty(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "За 7 дней: ${load.acuteKg.roundToInt()} кг · в среднем: " +
+                "${load.chronicWeeklyKg.roundToInt()} кг/нед",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        load.monotony?.let { monotony ->
+            Text(
+                "Монотонность ${monotony.format()} · напряжение " +
+                    "${load.strainKg?.roundToInt()} кг",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

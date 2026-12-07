@@ -52,7 +52,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.health.HealthSnapshot
 import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.EmptyState
@@ -75,6 +77,7 @@ fun TodayScreen(
     onFinishedSession: (Long?) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val healthSnapshot by viewModel.healthSnapshot.collectAsStateWithLifecycle()
     var showFinish by remember { mutableStateOf(false) }
     var bodySide by remember { mutableStateOf(BodySide.FRONT) }
     var selectedGroup by remember { mutableStateOf<MuscleGroup?>(null) }
@@ -154,6 +157,10 @@ fun TodayScreen(
                     },
                     onSelect = { selectedGroup = it },
                 )
+            }
+
+            healthSnapshot?.let { snapshot ->
+                item { ReadinessCard(snapshot) }
             }
 
             if (state.showDeloadBanner) {
@@ -511,5 +518,35 @@ private fun DaySwitcher(
                 }
             }
         }
+    }
+}
+/** Готовность по данным Health Connect: сон, шаги, пульс покоя и вес. */
+@Composable
+private fun ReadinessCard(snapshot: HealthSnapshot) {
+    AppCard {
+        Text(
+            "Готовность ${snapshot.readiness ?: "—"}",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        val details = buildList {
+            snapshot.sleepMinutes?.let { add("сон ${it / 60} ч ${it % 60} мин") }
+            snapshot.steps?.let { add("шаги $it") }
+            snapshot.restingHeartRate?.let { add("пульс покоя $it") }
+            snapshot.weightKg?.let { add("вес ${it.format()} кг") }
+        }.joinToString(" · ")
+        if (details.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                details,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Из Health Connect. Оценка грубая: помогает заметить недосып, а не ставит диагноз.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

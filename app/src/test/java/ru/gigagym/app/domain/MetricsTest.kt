@@ -32,6 +32,41 @@ class MetricsTest {
     }
 
     @Test
+    fun `нагрузка ACWR считает острое и хроническое окно`() {
+        val today = LocalDate.parse("2026-12-07")
+        // Четыре недели по одной тренировке 1000 кг: острая = 1000, хроническая = 1000.
+        val sessions = (0..3).map {
+            session(today.minusWeeks(it.toLong()).toString(), WorkSet(100.0, 10))
+        }
+        val load = Metrics.trainingLoad(sessions, today)!!
+
+        assertEquals(1000.0, load.acuteKg, 0.001)
+        assertEquals(1000.0, load.chronicWeeklyKg, 0.001)
+        assertEquals(1.0, load.ratio!!, 0.001)
+        assertEquals(LoadZone.OPTIMAL, load.zone)
+    }
+
+    @Test
+    fun `резкий рост объёма попадает в зону риска`() {
+        val today = LocalDate.parse("2026-12-07")
+        val sessions = listOf(
+            session(today.minusDays(21).toString(), WorkSet(100.0, 10)),
+            session(today.minusDays(14).toString(), WorkSet(100.0, 10)),
+            session(today.minusDays(7).toString(), WorkSet(100.0, 10)),
+            session(today.toString(), WorkSet(300.0, 10)),
+        )
+        val load = Metrics.trainingLoad(sessions, today)!!
+
+        assertTrue(load.ratio!! > 1.5)
+        assertEquals(LoadZone.HIGH, load.zone)
+    }
+
+    @Test
+    fun `без тренировок нагрузки нет`() {
+        assertNull(Metrics.trainingLoad(emptyList(), LocalDate.parse("2026-12-07")))
+    }
+
+    @Test
     fun `подходы на время не входят в тоннаж`() {
         val sets = listOf(
             WorkSet(100.0, 10, RirLevel.CLOSE),

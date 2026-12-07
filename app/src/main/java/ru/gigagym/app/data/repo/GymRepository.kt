@@ -556,6 +556,25 @@ class GymRepository(
         notifyChanged()
     }
 
+    /**
+     * Заметка упражнения: пишется в текущую тренировку и, если она из шаблона,
+     * в сам шаблон, чтобы совет жил и в следующих тренировках.
+     */
+    suspend fun updateSessionExerciseNote(sessionExerciseId: Long, note: String) {
+        val sessionId = sessionDao.sessionIdOfExercise(sessionExerciseId) ?: return
+        val data = sessionDao.withData(sessionId) ?: return
+        val trimmed = note.trim().take(200)
+        sessionDao.setSessionExerciseNote(sessionExerciseId, trimmed)
+        val templateId = data.session.templateId
+        val exerciseId = data.sessionExercises.firstOrNull { it.id == sessionExerciseId }?.exerciseId
+        if (templateId != null && exerciseId != null) {
+            templateDao.items(templateId)
+                .firstOrNull { it.exerciseId == exerciseId }
+                ?.let { templateDao.upsertItem(it.copy(note = trimmed)) }
+        }
+        notifyChanged()
+    }
+
     suspend fun replaceExerciseForToday(sessionExerciseId: Long, newExerciseId: Long) {
         val sessionId = sessionDao.sessionIdOfExercise(sessionExerciseId) ?: return
         val current = sessionDao.withData(sessionId)?.sessionExercises

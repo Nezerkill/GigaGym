@@ -129,6 +129,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
         PermissionController.createRequestPermissionResultContract(),
     ) { granted -> viewModel.onHealthPermissionsResult(granted) }
 
+    val healthReadPermissions = rememberLauncherForActivityResult(
+        PermissionController.createRequestPermissionResultContract(),
+    ) { granted ->
+        if (granted.containsAll(viewModel.healthReadPermissions)) {
+            viewModel.importHealth()
+        } else {
+            viewModel.notify("Без доступа к чтению данные из Health Connect не придут")
+        }
+    }
+
     fun toggleReminders(checked: Boolean) {
         val needsPermission = Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -414,6 +424,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                                 },
                                 enabled = !health.exporting,
                                 modifier = Modifier.fillMaxWidth(),
+                            )
+                            TextAction(
+                                "Импортировать сон, шаги и вес",
+                                onClick = {
+                                    healthReadPermissions.launch(viewModel.healthReadPermissions)
+                                },
                             )
                             health.result?.let { result ->
                                 Spacer(Modifier.height(8.dp))

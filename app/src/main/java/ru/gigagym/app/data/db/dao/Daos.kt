@@ -194,6 +194,9 @@ interface SessionDao {
     @Query("UPDATE session_exercises SET isSkipped = :skipped WHERE id = :id")
     suspend fun setSessionExerciseSkipped(id: Long, skipped: Boolean)
 
+    @Query("UPDATE session_exercises SET note = :note WHERE id = :id")
+    suspend fun setSessionExerciseNote(id: Long, note: String)
+
     @Query("DELETE FROM session_exercises WHERE id = :id")
     suspend fun deleteSessionExercise(id: Long)
 
