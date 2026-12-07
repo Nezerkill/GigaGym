@@ -217,7 +217,9 @@ fun GigaGymNav(
                     },
                     onResumeWorkout = { navController.navigate(Routes.WORKOUT) },
                     onFinishedSession = { id ->
-                        navController.navigate(Routes.summary(id)) { popUpTo(Routes.TODAY) }
+                        if (id != null) {
+                            navController.navigate(Routes.summary(id)) { popUpTo(Routes.TODAY) }
+                        }
                     },
                 )
             }
@@ -237,6 +239,7 @@ fun GigaGymNav(
                     onFinished = { id ->
                         navController.navigate(Routes.summary(id)) { popUpTo(Routes.TODAY) }
                     },
+                    onDiscarded = { backOrHome() },
                 )
             }
 

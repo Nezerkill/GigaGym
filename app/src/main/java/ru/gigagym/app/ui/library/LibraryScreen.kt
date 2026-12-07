@@ -45,6 +45,8 @@ import ru.gigagym.app.ui.components.EmptyState
 import ru.gigagym.app.ui.components.ExercisePhoto
 import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.ScreenTopBar
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 
 @Composable
 fun LibraryScreen(
@@ -59,7 +61,7 @@ fun LibraryScreen(
         topBar = {
             ScreenTopBar(
                 title = "База упражнений",
-                subtitle = "${state.exercises.size} упражнений",
+                subtitle = state.exercises.size.plural(Plurals.exercises),
                 onBack = onBack,
             ) {
                 IconButton(onClick = onCreateExercise) {

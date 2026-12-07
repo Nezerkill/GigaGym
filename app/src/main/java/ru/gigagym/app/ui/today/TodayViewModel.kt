@@ -143,11 +143,11 @@ class TodayViewModel(
         }
     }
 
-    fun finishActive(note: String, feeling: String, onDone: (Long) -> Unit) {
+    /** Завершает активную тренировку; null в колбэке — пустая тренировка удалена. */
+    fun finishActive(note: String, feeling: String, onDone: (Long?) -> Unit) {
         viewModelScope.launch {
             val id = repository.activeSessionOnce()?.session?.id ?: return@launch
-            repository.finishSession(id, note, feeling)
-            onDone(id)
+            onDone(if (repository.finishSession(id, note, feeling)) id else null)
         }
     }
 

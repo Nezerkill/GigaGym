@@ -25,6 +25,8 @@ import ru.gigagym.app.data.settings.SettingsState
 import ru.gigagym.app.data.update.InstallLaunch
 import ru.gigagym.app.data.update.UpdateController
 import ru.gigagym.app.data.update.UpdateState
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 import java.time.LocalDate
 
 data class HealthUiState(
@@ -187,7 +189,8 @@ class SettingsViewModel(
             val outcome = withContext(Dispatchers.IO) { runCatching { health.export() } }
             outcome
                 .onSuccess { result ->
-                    val text = "Выгружено: тренировок ${result.sessions}, замеров веса ${result.weights}"
+                    val text = "Выгружено: ${result.sessions.plural(Plurals.sessions)}, " +
+                        result.weights.plural(Plurals.weightEntries)
                     _health.update { it.copy(exporting = false, granted = true, result = text) }
                     _messages.emit(text)
                 }
@@ -240,7 +243,8 @@ class SettingsViewModel(
                 repository.ensureCatalogSeeded()
                 reminders.reschedule()
                 _messages.emit(
-                    "Импорт готов: упражнений ${result.exercises}, тренировок ${result.sessions}, подходов ${result.sets}",
+                    "Импорт готов: ${result.exercises.plural(Plurals.exercises)}, " +
+                        "${result.sessions.plural(Plurals.sessions)}, ${result.sets.plural(Plurals.sets)}",
                 )
             } else {
                 _messages.emit(result.error ?: "Файл не подошёл")

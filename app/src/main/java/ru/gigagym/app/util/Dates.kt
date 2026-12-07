@@ -51,8 +51,8 @@ object Dates {
             1 -> "завтра"
             2 -> "послезавтра"
             -1 -> "вчера"
-            in 3..7 -> "через $diff дня"
-            in -7..-2 -> "$diff дня назад"
+            in 3..7 -> "через ${diff.plural(Plurals.days)}"
+            in -7..-2 -> "${(-diff).plural(Plurals.days)} назад"
             else -> full(date)
         }
     }

@@ -60,6 +60,8 @@ import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.library.ExercisePickerSheet
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.ui.util.numberInputDialog
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 
 @Composable
 fun ScheduleScreen(
@@ -521,7 +523,7 @@ private fun TemplateItemRow(
                 )
                 val repUnit = if (ui.exercise.isTimed) "с" else "повт."
                 Text(
-                    text = "${setsText(ui.item.sets)} · ${ui.item.repMin}–${ui.item.repMax} $repUnit",
+                    text = "${ui.item.sets.plural(Plurals.sets)} · ${ui.item.repMin}–${ui.item.repMax} $repUnit",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -667,15 +669,5 @@ private sealed interface PickerState {
 
 private fun String.capitalized(): String = replaceFirstChar { it.uppercaseChar() }
 
-private fun setsText(count: Int): String = when {
-    count % 10 == 1 && count % 100 != 11 -> "$count подход"
-    count % 10 in 2..4 && count % 100 !in 12..14 -> "$count подхода"
-    else -> "$count подходов"
-}
-
-private fun exerciseCountText(count: Int): String = when {
-    count == 0 -> "нет упражнений"
-    count % 10 == 1 && count % 100 != 11 -> "$count упражнение"
-    count % 10 in 2..4 && count % 100 !in 12..14 -> "$count упражнения"
-    else -> "$count упражнений"
-}
+private fun exerciseCountText(count: Int): String =
+    if (count == 0) "нет упражнений" else count.plural(Plurals.exercises)

@@ -56,6 +56,8 @@ import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.util.Dates
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 import java.time.LocalDate
 
 @Composable
@@ -139,7 +141,7 @@ fun HistoryScreen(
     pendingDelete?.let { session ->
         ConfirmDialog(
             title = "Удалить тренировку?",
-            text = "«${session.title}», ${session.workingSets} ${setsWord(session.workingSets)}. " +
+            text = "«${session.title}», ${session.workingSets.plural(Plurals.sets)}. " +
                 "Запись исчезнет из истории, прогресса и рекордов. Отменить нельзя.",
             confirmText = "Удалить",
             destructive = true,
@@ -210,7 +212,7 @@ private fun CalendarCard(
         if (monthSessionCount > 0) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "$monthSessionCount ${sessionsWord(monthSessionCount)} в этом месяце",
+                text = "${monthSessionCount.plural(Plurals.sessions)} в этом месяце",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -391,7 +393,7 @@ private fun SessionCard(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "${session.workingSets} ${setsWord(session.workingSets)}",
+                    text = session.workingSets.plural(Plurals.sets),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -469,9 +471,9 @@ private fun ExerciseBlock(
                 )
                 Text(
                     text = if (exercise.timed) {
-                        "${exercise.workingSets} ${setsWord(exercise.workingSets)}"
+                        exercise.workingSets.plural(Plurals.sets)
                     } else {
-                        "${exercise.workingSets} ${setsWord(exercise.workingSets)} · " +
+                        exercise.workingSets.plural(Plurals.sets) + " · " +
                             "${exercise.volumeKg.format()} кг"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -525,24 +527,3 @@ private fun SetLine(line: SetLineUi) {
     }
 }
 
-private fun sessionsWord(count: Int): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    return when {
-        mod100 in 11..14 -> "тренировок"
-        mod10 == 1 -> "тренировка"
-        mod10 in 2..4 -> "тренировки"
-        else -> "тренировок"
-    }
-}
-
-private fun setsWord(count: Int): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    return when {
-        mod100 in 11..14 -> "подходов"
-        mod10 == 1 -> "подход"
-        mod10 in 2..4 -> "подхода"
-        else -> "подходов"
-    }
-}

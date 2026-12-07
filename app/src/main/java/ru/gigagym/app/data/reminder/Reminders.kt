@@ -148,7 +148,7 @@ class GoalReminderScheduler(
         val triggerMillis = GoalReminderSchedule.triggerDateTime(triggerEpochDay)
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             .coerceAtLeast(System.currentTimeMillis() + 1_000L)
-        if (Build.VERSION.SDK_INT >= 31 && !alarmManager.canScheduleExactAlarms()) {
+        if (!ExactAlarms.isGranted(context)) {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
         } else {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
@@ -306,7 +306,7 @@ class ReminderScheduler(
         if (seconds <= 0) return
         val trigger = System.currentTimeMillis() + seconds * 1000L
         val intent = restIntent(exerciseName)
-        if (Build.VERSION.SDK_INT >= 31 && !alarmManager.canScheduleExactAlarms()) {
+        if (!ExactAlarms.isGranted(context)) {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
         } else {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)

@@ -59,6 +59,8 @@ import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.util.Dates
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -273,7 +275,7 @@ private fun OverviewCard(state: ProgressUiState) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.padding(bottom = 6.dp)) {
                 Text(
-                    text = "${weeksWord(state.streakWeeks)} подряд",
+                    text = "${state.streakWeeks.plural(Plurals.weeks)} подряд",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -604,7 +606,7 @@ private fun WeeklyVolumeCard(state: ProgressUiState) {
         val totalKg = remember(state.weeklyVolume) { state.weeklyVolume.sumOf { it.volumeKg } }
         val sessions = remember(state.weeklyVolume) { state.weeklyVolume.sumOf { it.sessions } }
         Text(
-            text = "За 12 недель: ${volumeText(totalKg)} · $sessions ${sessionsWord(sessions)}",
+            text = "За 12 недель: ${volumeText(totalKg)} · ${sessions.plural(Plurals.sessions)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -764,16 +766,3 @@ private fun signedKg(value: Double): String {
 private fun volumeText(kg: Double): String =
     if (kg >= 1000.0) "${(kg / 1000.0).format()} т" else "${kg.roundToInt()} кг"
 
-private fun weeksWord(count: Int): String = when {
-    count % 100 in 11..14 -> "недель"
-    count % 10 == 1 -> "неделя"
-    count % 10 in 2..4 -> "недели"
-    else -> "недель"
-}
-
-private fun sessionsWord(count: Int): String = when {
-    count % 100 in 11..14 -> "тренировок"
-    count % 10 == 1 -> "тренировка"
-    count % 10 in 2..4 -> "тренировки"
-    else -> "тренировок"
-}

@@ -331,12 +331,31 @@ class WorkoutViewModel(
         }
     }
 
-    fun finish(note: String, feeling: String, onFinished: (Long) -> Unit) {
+    fun finish(
+        note: String,
+        feeling: String,
+        onFinished: (Long) -> Unit,
+        onDiscarded: () -> Unit = {},
+    ) {
         val sessionId = state.value.sessionId ?: return
         viewModelScope.launch {
             restTimer.skip()
-            repository.finishSession(sessionId, note, feeling)
-            onFinished(sessionId)
+            if (repository.finishSession(sessionId, note, feeling)) {
+                onFinished(sessionId)
+            } else {
+                // Пустая тренировка удалена и не попала в историю.
+                onDiscarded()
+            }
+        }
+    }
+
+    /** Отменяет тренировку целиком, удаляя записанные подходы. */
+    fun cancel(onDone: () -> Unit) {
+        val sessionId = state.value.sessionId ?: return
+        viewModelScope.launch {
+            restTimer.skip()
+            repository.cancelSession(sessionId)
+            onDone()
         }
     }
 

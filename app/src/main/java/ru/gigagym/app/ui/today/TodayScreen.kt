@@ -62,6 +62,8 @@ import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.util.finishWorkoutDialog
 import ru.gigagym.app.util.Dates
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 
 @Composable
 fun TodayScreen(
@@ -70,7 +72,7 @@ fun TodayScreen(
     onOpenLibrary: () -> Unit,
     onStartWorkout: (Long?) -> Unit,
     onResumeWorkout: (Long) -> Unit,
-    onFinishedSession: (Long) -> Unit,
+    onFinishedSession: (Long?) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showFinish by remember { mutableStateOf(false) }
@@ -164,7 +166,7 @@ fun TodayScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Прошло ${state.deload?.weeksSinceLast ?: 6} недель. Предлагаю неделю с весами " +
+                            "Прошло ${(state.deload?.weeksSinceLast ?: 6).plural(Plurals.weeks)}. Предлагаю неделю с весами " +
                                 "70–80 % и на один подход меньше — суставы и нервная система скажут спасибо.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -229,7 +231,7 @@ fun TodayScreen(
                                     style = MaterialTheme.typography.headlineSmall,
                                 )
                                 Text(
-                                    "${Dates.weekday(state.selectedDay)} · ${state.exercises.size} упражнений",
+                                    "${Dates.weekday(state.selectedDay)} · ${state.exercises.size.plural(Plurals.exercises)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -414,7 +416,7 @@ private fun TodayExerciseRow(item: TodayExerciseUi, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${item.plannedSets} подхода · ${item.repMin}–${item.repMax} " +
+                    "${item.plannedSets.plural(Plurals.sets)} · ${item.repMin}–${item.repMax} " +
                         if (item.exercise.isTimed) "с" else "повт.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

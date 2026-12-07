@@ -50,6 +50,7 @@ import java.time.LocalDate
 import java.util.Locale
 import ru.gigagym.app.BuildConfig
 import ru.gigagym.app.data.health.HealthAvailability
+import ru.gigagym.app.data.reminder.ExactAlarms
 import ru.gigagym.app.data.model.ThemeMode
 import ru.gigagym.app.data.update.UpdateState
 import ru.gigagym.app.domain.Schedule
@@ -62,6 +63,8 @@ import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.util.Dates
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
@@ -81,11 +84,28 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         viewModel.messages.collect { snackbar.showSnackbar(it) }
     }
 
+    var exactAlarmGranted by remember { mutableStateOf(ExactAlarms.isGranted(context)) }
+    val exactAlarmSettings = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        exactAlarmGranted = ExactAlarms.isGranted(context)
+        if (!exactAlarmGranted) {
+            viewModel.notify("Без точного будильника уведомления могут опоздать")
+        }
+    }
+
+    fun requestExactAlarmIfNeeded() {
+        if (!ExactAlarms.isGranted(context)) {
+            runCatching { ExactAlarms.requestIntent(context)?.let(exactAlarmSettings::launch) }
+        }
+    }
+
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
             viewModel.setRemindersEnabled(true)
+            requestExactAlarmIfNeeded()
         } else {
             viewModel.notify("Без разрешения уведомления не придут")
         }
@@ -115,6 +135,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             viewModel.setRemindersEnabled(checked)
+            if (checked) requestExactAlarmIfNeeded()
         }
     }
 
@@ -189,6 +210,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         checked = state.remindersEnabled,
                         onCheckedChange = { toggleReminders(it) },
                     )
+                    if (!exactAlarmGranted) {
+                        TextAction("Разрешить точные будильники", onClick = { requestExactAlarmIfNeeded() })
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
@@ -245,7 +269,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     )
                     ValueRow(
                         title = "Каждые",
-                        value = "${state.deloadWeeks} недель",
+                        value = state.deloadWeeks.plural(Plurals.weeks),
                         onClick = { editWeeks = true },
                     )
                     if (!state.deloadEnabled) {

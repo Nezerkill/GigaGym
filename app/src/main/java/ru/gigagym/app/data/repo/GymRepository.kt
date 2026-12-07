@@ -494,19 +494,21 @@ class GymRepository(
         val settingsState = settings.current
         val deloadActive = settingsState.deloadEnabled &&
             settingsState.deloadWeekStartEpochDay == Schedule.weekStart(date).toEpochDay()
-        val sessionId = sessionDao.upsertSession(
-            SessionEntity(
-                startedAt = startedAt,
-                templateId = templateId,
-                title = template?.template?.name ?: "Тренировка",
-                dayOfWeek = template?.template?.dayOfWeek,
-            ),
-        )
-        if (template != null) {
-            template.sortedItems.forEachIndexed { index, item ->
+        // Сессия и копия плана пишутся атомарно: смерть процесса посередине не
+        // оставит активную тренировку без упражнений.
+        val sessionId = db.withTransaction {
+            val id = sessionDao.upsertSession(
+                SessionEntity(
+                    startedAt = startedAt,
+                    templateId = templateId,
+                    title = template?.template?.name ?: "Тренировка",
+                    dayOfWeek = template?.template?.dayOfWeek,
+                ),
+            )
+            template?.sortedItems?.forEachIndexed { index, item ->
                 sessionDao.upsertSessionExercise(
                     SessionExerciseEntity(
-                        sessionId = sessionId,
+                        sessionId = id,
                         exerciseId = item.exerciseId,
                         sortOrder = index,
                         plannedSets = if (deloadActive) Deload.reducedSets(item.sets) else item.sets,
@@ -517,6 +519,7 @@ class GymRepository(
                     ),
                 )
             }
+            id
         }
         notifyChanged()
         return sessionId
@@ -613,15 +616,31 @@ class GymRepository(
         notifyChanged()
     }
 
-    suspend fun finishSession(sessionId: Long, note: String = "", feeling: String = "") {
-        val session = sessionDao.withData(sessionId)?.session ?: return
+    /**
+     * Завершает тренировку. Если рабочих подходов нет, сессия удаляется и не
+     * попадает в историю, счётчики и серию; возвращает false в этом случае.
+     */
+    suspend fun finishSession(sessionId: Long, note: String = "", feeling: String = ""): Boolean {
+        val data = sessionDao.withData(sessionId) ?: return false
+        if (data.workingSets.isEmpty()) {
+            sessionDao.deleteSession(sessionId)
+            notifyChanged()
+            return false
+        }
         sessionDao.upsertSession(
-            session.copy(
+            data.session.copy(
                 finishedAt = System.currentTimeMillis(),
                 note = note,
                 feeling = feeling,
             ),
         )
+        notifyChanged()
+        return true
+    }
+
+    /** Отменяет активную тренировку, удаляя её упражнения и подходы. */
+    suspend fun cancelSession(sessionId: Long) {
+        sessionDao.deleteSession(sessionId)
         notifyChanged()
     }
 

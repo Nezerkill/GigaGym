@@ -38,6 +38,8 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.domain.PlanDay
 import ru.gigagym.app.domain.Schedule
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 
 /**
  * Нижний лист с упражнениями выбранной группы. «+» открывает выбор дня
@@ -68,7 +70,7 @@ fun MuscleSheet(
                 if (exercises.isEmpty()) {
                     "В каталоге пока нет упражнений этой группы."
                 } else {
-                    "${exercises.size} упражнений · «+» добавит упражнение в программу"
+                    "${exercises.size.plural(Plurals.exercises)} · «+» добавит упражнение в программу"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

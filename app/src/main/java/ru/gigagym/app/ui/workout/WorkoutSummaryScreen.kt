@@ -39,6 +39,8 @@ import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.StatTile
 import ru.gigagym.app.ui.rememberAppContainer
 import ru.gigagym.app.util.Dates
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 import java.time.Instant
 import java.time.ZoneId
 
@@ -166,7 +168,7 @@ fun WorkoutSummaryScreen(
                     if (summary.records > 0) {
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "Новых рекордов: ${summary.records}",
+                            "Обновлено ${summary.records.plural(Plurals.records)}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
@@ -174,7 +176,7 @@ fun WorkoutSummaryScreen(
                     if (summary.skipped.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Пропущено упражнений: ${summary.skipped.size}",
+                            "Пропущено ${summary.skipped.size.plural(Plurals.exercises)}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )

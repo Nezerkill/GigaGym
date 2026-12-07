@@ -5,6 +5,8 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -38,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.RirLevel
+import ru.gigagym.app.data.reminder.ExactAlarms
 import ru.gigagym.app.data.media.previewPhoto
 import ru.gigagym.app.domain.PlateCalculator
 import ru.gigagym.app.domain.format
@@ -77,6 +81,8 @@ import ru.gigagym.app.ui.util.finishWorkoutDialog
 import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.util.Dates
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 
 @Composable
 fun WorkoutScreen(
@@ -85,6 +91,7 @@ fun WorkoutScreen(
     onBack: () -> Unit,
     onOpenExercise: (Long) -> Unit,
     onFinished: (Long) -> Unit,
+    onDiscarded: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val painState by viewModel.painState.collectAsStateWithLifecycle()
@@ -94,6 +101,29 @@ fun WorkoutScreen(
     val view = LocalView.current
 
     var showFinish by remember { mutableStateOf(false) }
+    var showCancel by remember { mutableStateOf(false) }
+    var askedExactAlarm by remember { mutableStateOf(false) }
+    val rest by viewModel.rest.collectAsStateWithLifecycle()
+    val exactAlarmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (!ExactAlarms.isGranted(context)) {
+            scope.launch { snackbar.showSnackbar("Без точного будильника сигнал отдыха может опоздать") }
+        }
+    }
+
+    LaunchedEffect(rest.isResting) {
+        if (rest.isResting && !askedExactAlarm && !ExactAlarms.isGranted(context)) {
+            askedExactAlarm = true
+            val result = snackbar.showSnackbar(
+                message = "Точный будильник выключен: сигнал отдыха может опоздать",
+                actionLabel = "Разрешить",
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                runCatching { ExactAlarms.requestIntent(context)?.let(exactAlarmLauncher::launch) }
+            }
+        }
+    }
     var pickerForAdd by remember { mutableStateOf(false) }
     var pickerForReplace by remember { mutableStateOf<Long?>(null) }
     var pendingReplace by remember { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -138,7 +168,7 @@ fun WorkoutScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${Dates.elapsed(elapsedSec)} · ${state.totalWorkingSets}/${state.plannedSets} подходов",
+                        "${Dates.elapsed(elapsedSec)} · ${state.totalWorkingSets}/${state.plannedSets.plural(Plurals.sets)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -153,7 +183,6 @@ fun WorkoutScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             // Отдых тикает отдельно и не должен пересобирать список подходов.
-            val rest by viewModel.rest.collectAsStateWithLifecycle()
             if (rest.isResting) {
                 RestBar(
                     remaining = rest.remaining,
@@ -250,6 +279,14 @@ fun WorkoutScreen(
                         tonal = true,
                     )
                 }
+
+                item {
+                    QuietButton(
+                        text = "Отменить тренировку",
+                        onClick = { showCancel = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
@@ -259,8 +296,23 @@ fun WorkoutScreen(
             onDismiss = { showFinish = false },
             onConfirm = { note, feeling ->
                 showFinish = false
-                viewModel.finish(note, feeling, onFinished)
+                viewModel.finish(note, feeling, onFinished, onDiscarded)
             },
+        )
+    }
+
+    if (showCancel) {
+        ConfirmDialog(
+            title = "Отменить тренировку?",
+            text = "Записанные подходы будут удалены, тренировка не попадёт в историю.",
+            confirmText = "Отменить тренировку",
+            dismissText = "Продолжить",
+            destructive = true,
+            onConfirm = {
+                showCancel = false
+                viewModel.cancel(onBack)
+            },
+            onDismiss = { showCancel = false },
         )
     }
 
@@ -382,7 +434,7 @@ private fun SkippedExerciseCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${item.plannedSets} подхода · ${item.repMin}–${item.repMax} " +
+                    "${item.plannedSets.plural(Plurals.sets)} · ${item.repMin}–${item.repMax} " +
                         if (item.exercise.isTimed) "с" else "повт.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -501,7 +553,7 @@ private fun WorkoutExerciseCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${item.plannedSets} подхода · ${item.repMin}–${item.repMax} " +
+                    "${item.plannedSets.plural(Plurals.sets)} · ${item.repMin}–${item.repMax} " +
                         if (timed) "с" else "повт.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
