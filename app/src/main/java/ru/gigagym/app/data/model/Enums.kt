@@ -5,14 +5,14 @@ import kotlinx.serialization.Serializable
 /**
  * Группы мышц в том же порядке и с теми же названиями, что в базе упражнений.
  */
-enum class MuscleGroup(val label: String) {
-    LEGS("Ноги и ягодицы"),
-    CALVES("Икры"),
-    CHEST("Грудь"),
-    BACK("Спина"),
-    SHOULDERS("Плечи"),
-    ARMS("Руки"),
-    CORE("Кор и переноски"),
+enum class MuscleGroup(val label: String, val shortLabel: String) {
+    LEGS("Ноги и ягодицы", "Ноги"),
+    CALVES("Икры", "Икры"),
+    CHEST("Грудь", "Грудь"),
+    BACK("Спина", "Спина"),
+    SHOULDERS("Плечи", "Плечи"),
+    ARMS("Руки", "Руки"),
+    CORE("Кор и переноски", "Кор"),
 }
 
 enum class Equipment(val label: String) {

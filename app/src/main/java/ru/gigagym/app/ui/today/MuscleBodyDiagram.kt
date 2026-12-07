@@ -1,74 +1,76 @@
 package ru.gigagym.app.ui.today
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 import ru.gigagym.app.data.model.MuscleGroup
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class BodySide { FRONT, BACK }
 
-private enum class ZoneShape { OVAL, ROUNDED }
-
-private data class BodyZone(
-    val group: MuscleGroup,
-    val x: Float,
-    val y: Float,
-    val width: Float,
-    val height: Float,
-    val shape: ZoneShape,
-    val label: String,
+private data class ParsedPart(
+    val slug: String,
+    val group: MuscleGroup?,
+    val paths: List<Path>,
 )
 
-private val frontZones = listOf(
-    BodyZone(MuscleGroup.SHOULDERS, 0.29f, 0.155f, 0.13f, 0.085f, ZoneShape.OVAL, "Плечи"),
-    BodyZone(MuscleGroup.SHOULDERS, 0.58f, 0.155f, 0.13f, 0.085f, ZoneShape.OVAL, "Плечи"),
-    BodyZone(MuscleGroup.CHEST, 0.36f, 0.215f, 0.28f, 0.125f, ZoneShape.ROUNDED, "Грудь"),
-    BodyZone(MuscleGroup.ARMS, 0.225f, 0.255f, 0.125f, 0.165f, ZoneShape.ROUNDED, "Руки"),
-    BodyZone(MuscleGroup.ARMS, 0.65f, 0.255f, 0.125f, 0.165f, ZoneShape.ROUNDED, "Руки"),
-    BodyZone(MuscleGroup.CORE, 0.375f, 0.355f, 0.25f, 0.145f, ZoneShape.ROUNDED, "Кор"),
-    BodyZone(MuscleGroup.LEGS, 0.365f, 0.52f, 0.13f, 0.22f, ZoneShape.OVAL, "Ноги и ягодицы"),
-    BodyZone(MuscleGroup.LEGS, 0.505f, 0.52f, 0.13f, 0.22f, ZoneShape.OVAL, "Ноги и ягодицы"),
-    BodyZone(MuscleGroup.CALVES, 0.38f, 0.755f, 0.105f, 0.135f, ZoneShape.OVAL, "Икры"),
-    BodyZone(MuscleGroup.CALVES, 0.515f, 0.755f, 0.105f, 0.135f, ZoneShape.OVAL, "Икры"),
-)
+private val frontParts: List<ParsedPart> by lazy { parseParts(MuscleBodyPaths.front) }
+private val backParts: List<ParsedPart> by lazy { parseParts(MuscleBodyPaths.back) }
 
-private val backZones = listOf(
-    BodyZone(MuscleGroup.SHOULDERS, 0.29f, 0.155f, 0.13f, 0.085f, ZoneShape.OVAL, "Плечи"),
-    BodyZone(MuscleGroup.SHOULDERS, 0.58f, 0.155f, 0.13f, 0.085f, ZoneShape.OVAL, "Плечи"),
-    BodyZone(MuscleGroup.BACK, 0.36f, 0.215f, 0.28f, 0.175f, ZoneShape.ROUNDED, "Спина"),
-    BodyZone(MuscleGroup.ARMS, 0.225f, 0.255f, 0.125f, 0.165f, ZoneShape.ROUNDED, "Руки"),
-    BodyZone(MuscleGroup.ARMS, 0.65f, 0.255f, 0.125f, 0.165f, ZoneShape.ROUNDED, "Руки"),
-    BodyZone(MuscleGroup.LEGS, 0.375f, 0.425f, 0.13f, 0.27f, ZoneShape.OVAL, "Ноги и ягодицы"),
-    BodyZone(MuscleGroup.LEGS, 0.495f, 0.425f, 0.13f, 0.27f, ZoneShape.OVAL, "Ноги и ягодицы"),
-    BodyZone(MuscleGroup.CALVES, 0.38f, 0.755f, 0.105f, 0.135f, ZoneShape.OVAL, "Икры"),
-    BodyZone(MuscleGroup.CALVES, 0.515f, 0.755f, 0.105f, 0.135f, ZoneShape.OVAL, "Икры"),
-)
+private fun parseParts(source: List<BodyPathPart>): List<ParsedPart> = source.map { part ->
+    ParsedPart(
+        slug = part.slug,
+        group = part.group,
+        paths = part.paths.map { PathParser().parsePathString(it).toPath() },
+    )
+}
 
 /**
- * Стилизованная фигура человека: зоны мышц подсвечиваются и открывают
- * упражнения. Прозрачные clickable-зоны поверх рисунка дают крупную
- * тач-цель и подписи для TalkBack.
+ * Анатомическая фигура человека из готовых SVG-путей MuscleMap (MIT):
+ * спереди и сзади, с подсветкой выбранной группы мышц. Тап по фигуре
+ * определяет группу по цветовой маске, поэтому попадание точное даже
+ * в узкие мышцы; ряд чипов ниже даёт доступный способ выбора.
  */
 @Composable
 fun MuscleBodyDiagram(
@@ -78,98 +80,184 @@ fun MuscleBodyDiagram(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val zones = remember(side) { if (side == BodySide.FRONT) frontZones else backZones }
-    val bodyColor = colors.surfaceContainerHigh
-    val bodyOutline = colors.outlineVariant
-    val zoneIdle = colors.surfaceContainerHighest
-    val zoneSelected = colors.primary
-    val zoneStroke = colors.outline
+    val bodyFill = colors.onSurfaceVariant.copy(alpha = 0.24f)
+    val hairFill = colors.onSurfaceVariant.copy(alpha = 0.58f)
+    val highlightFill = colors.primary
+    val separation = colors.surfaceContainerLow
+    val parts = remember(side) { if (side == BodySide.FRONT) frontParts else backParts }
+    val groups = remember(side) { MuscleBodyPaths.groups(side) }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .aspectRatio(0.62f)
-            .semantics { contentDescription = "Карта мышц" },
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val mask = remember(side, canvasSize, parts) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+            null
+        } else {
+            buildHitMask(side, canvasSize)
+        }
+    }
+    DisposableEffect(mask) {
+        onDispose { mask?.recycle() }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawBody(bodyColor, bodyOutline)
-            zones.forEach { zone ->
-                val fill = if (selected == zone.group) zoneSelected else zoneIdle
-                drawZone(zone, fill, zoneStroke, selected == zone.group)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val figureWidth = minOf(maxWidth * 0.66f, 220.dp)
+            Canvas(
+                Modifier
+                    .align(Alignment.Center)
+                    .width(figureWidth)
+                    .aspectRatio(MuscleBodyPaths.VIEW_WIDTH / MuscleBodyPaths.VIEW_HEIGHT)
+                    .onSizeChanged { canvasSize = it }
+                    .pointerInput(mask, canvasSize) {
+                        detectTapGestures { tap ->
+                            val current = mask ?: return@detectTapGestures
+                            if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+                                return@detectTapGestures
+                            }
+                            val x = (tap.x * current.width / canvasSize.width).roundToInt()
+                            val y = (tap.y * current.height / canvasSize.height).roundToInt()
+                            groupAt(current, x, y)?.let(onSelect)
+                        }
+                    }
+                    .semantics {
+                        role = Role.Image
+                        contentDescription = if (side == BodySide.FRONT) {
+                            "Карта мышц, вид спереди. Группу можно выбрать кнопками ниже."
+                        } else {
+                            "Карта мышц, вид сзади. Группу можно выбрать кнопками ниже."
+                        }
+                    },
+            ) {
+                drawFigure(
+                    side = side,
+                    parts = parts,
+                    selected = selected,
+                    bodyFill = bodyFill,
+                    hairFill = hairFill,
+                    highlightFill = highlightFill,
+                    separation = separation,
+                )
             }
         }
 
-        zones.forEach { zone ->
-            val boxWidth = (maxWidth * zone.width).coerceAtLeast(44.dp)
-            val boxHeight = (maxHeight * zone.height).coerceAtLeast(44.dp)
-            val centerX = maxWidth * (zone.x + zone.width / 2f)
-            val centerY = maxHeight * (zone.y + zone.height / 2f)
-            Box(
-                Modifier
-                    .offset(x = centerX - boxWidth / 2f, y = centerY - boxHeight / 2f)
-                    .size(boxWidth, boxHeight)
-                    .semantics { contentDescription = zone.label }
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Показать упражнения",
-                    ) { onSelect(zone.group) },
-            )
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(groups, key = { it.name }) { group ->
+                FilterChip(
+                    selected = selected == group,
+                    onClick = { onSelect(group) },
+                    label = { Text(group.shortLabel) },
+                )
+            }
         }
     }
 }
 
-private fun DrawScope.drawBody(fill: Color, outline: Color) {
-    val w = size.width
-    val h = size.height
-    val torso = Path().apply {
-        moveTo(w * 0.36f, h * 0.135f)
-        lineTo(w * 0.64f, h * 0.135f)
-        lineTo(w * 0.61f, h * 0.44f)
-        lineTo(w * 0.585f, h * 0.525f)
-        lineTo(w * 0.415f, h * 0.525f)
-        lineTo(w * 0.39f, h * 0.44f)
-        close()
-    }
-    drawPath(torso, fill)
-    drawPath(torso, outline, style = Stroke(width = w * 0.006f))
+/**
+ * Перевод координат исходного viewBox в пиксели холста. Учитывает origin
+ * (x = 0/718, y = 95): без него фигура рисуется ниже на 95 единиц и ступни
+ * вылезают за пределы холста.
+ */
+internal data class BodyTransform(val scale: Float, val dx: Float, val dy: Float)
 
-    drawCircle(fill, radius = w * 0.062f, center = Offset(w * 0.5f, h * 0.072f))
-    drawCircle(
-        outline,
-        radius = w * 0.062f,
-        center = Offset(w * 0.5f, h * 0.072f),
-        style = Stroke(width = w * 0.006f),
+internal fun bodyTransform(side: BodySide, width: Float, height: Float): BodyTransform {
+    val scale = min(width / MuscleBodyPaths.VIEW_WIDTH, height / MuscleBodyPaths.VIEW_HEIGHT)
+    return BodyTransform(
+        scale = scale,
+        dx = (width - MuscleBodyPaths.VIEW_WIDTH * scale) / 2f -
+            MuscleBodyPaths.originX(side) * scale,
+        dy = (height - MuscleBodyPaths.VIEW_HEIGHT * scale) / 2f -
+            MuscleBodyPaths.ORIGIN_Y * scale,
     )
-
-    val limbWidth = w * 0.085f
-    drawLine(fill, Offset(w * 0.35f, h * 0.17f), Offset(w * 0.265f, h * 0.395f), limbWidth, StrokeCap.Round)
-    drawLine(fill, Offset(w * 0.65f, h * 0.17f), Offset(w * 0.735f, h * 0.395f), limbWidth, StrokeCap.Round)
-    drawLine(fill, Offset(w * 0.455f, h * 0.51f), Offset(w * 0.435f, h * 0.9f), limbWidth, StrokeCap.Round)
-    drawLine(fill, Offset(w * 0.545f, h * 0.51f), Offset(w * 0.565f, h * 0.9f), limbWidth, StrokeCap.Round)
-
-    val footWidth = w * 0.05f
-    drawLine(fill, Offset(w * 0.435f, h * 0.9f), Offset(w * 0.405f, h * 0.94f), footWidth, StrokeCap.Round)
-    drawLine(fill, Offset(w * 0.565f, h * 0.9f), Offset(w * 0.595f, h * 0.94f), footWidth, StrokeCap.Round)
 }
 
-private fun DrawScope.drawZone(
-    zone: BodyZone,
-    fill: Color,
-    stroke: Color,
-    selected: Boolean,
+private fun DrawScope.drawFigure(
+    side: BodySide,
+    parts: List<ParsedPart>,
+    selected: MuscleGroup?,
+    bodyFill: Color,
+    hairFill: Color,
+    highlightFill: Color,
+    separation: Color,
 ) {
-    val topLeft = Offset(size.width * zone.x, size.height * zone.y)
-    val zoneSize = Size(size.width * zone.width, size.height * zone.height)
-    val corner = if (zone.shape == ZoneShape.OVAL) {
-        CornerRadius(minOf(zoneSize.width, zoneSize.height) / 2f)
-    } else {
-        CornerRadius(minOf(zoneSize.width, zoneSize.height) * 0.28f)
+    val transform = bodyTransform(side, size.width, size.height)
+    if (transform.scale <= 0f) return
+    val strokeWidth = 1.dp.toPx() / transform.scale
+    drawIntoCanvas { canvas ->
+        canvas.save()
+        canvas.translate(transform.dx, transform.dy)
+        canvas.scale(transform.scale, transform.scale)
+        parts.forEach { part ->
+            if (part.group != selected) {
+                drawPart(part, if (part.slug == "hair") hairFill else bodyFill, separation, strokeWidth)
+            }
+        }
+        if (selected != null) {
+            parts.forEach { part ->
+                if (part.group == selected) drawPart(part, highlightFill, separation, strokeWidth)
+            }
+        }
+        canvas.restore()
     }
-    drawRoundRect(fill, topLeft, zoneSize, corner)
-    drawRoundRect(
-        color = stroke,
-        topLeft = topLeft,
-        size = zoneSize,
-        cornerRadius = corner,
-        style = Stroke(width = if (selected) size.width * 0.008f else size.width * 0.004f),
-    )
+}
+
+private fun DrawScope.drawPart(part: ParsedPart, fill: Color, stroke: Color, strokeWidth: Float) {
+    part.paths.forEach { path ->
+        drawPath(path, fill)
+        drawPath(path, stroke, style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeWidth))
+    }
+}
+
+internal fun buildHitMask(side: BodySide, size: IntSize): Bitmap =
+    renderHitMask(if (side == BodySide.FRONT) frontParts else backParts, side, size)
+
+private fun renderHitMask(parts: List<ParsedPart>, side: BodySide, size: IntSize): Bitmap {
+    val width = (size.width / 2).coerceAtLeast(1)
+    val height = (size.height / 2).coerceAtLeast(1)
+    val bitmap = createBitmap(width, height)
+    val canvas = AndroidCanvas(bitmap)
+    val transform = bodyTransform(side, width.toFloat(), height.toFloat())
+    canvas.translate(transform.dx, transform.dy)
+    canvas.scale(transform.scale, transform.scale)
+    val paint = Paint().apply {
+        style = Paint.Style.FILL
+        isAntiAlias = false
+    }
+    parts.forEach { part ->
+        val group = part.group ?: return@forEach
+        paint.color = 0xFF000000.toInt() or (group.ordinal + 1)
+        part.paths.forEach { canvas.drawPath(it.asAndroidPath(), paint) }
+    }
+    return bitmap
+}
+
+/** Ищет группу по цвету маски с небольшим допуском на зазоры между мышцами. */
+internal fun groupAt(mask: Bitmap, x: Int, y: Int, radius: Int = 4): MuscleGroup? {
+    val groups = MuscleGroup.entries
+    var best: MuscleGroup? = null
+    var bestDistance = radius * radius + 1
+    for (dy in -radius..radius) {
+        for (dx in -radius..radius) {
+            val distance = dx * dx + dy * dy
+            if (distance >= bestDistance) continue
+            val px = x + dx
+            val py = y + dy
+            if (px !in 0 until mask.width || py !in 0 until mask.height) continue
+            val code = mask[px, py] and 0xFF
+            if (code in 1..groups.size) {
+                best = groups[code - 1]
+                bestDistance = distance
+                if (distance == 0) return best
+            }
+        }
+    }
+    return best
 }

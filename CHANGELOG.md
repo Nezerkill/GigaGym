@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3.0] - 2026-12-07
+
+### Изменено
+- Карточка «Мышцы» переделана на готовую анатомическую фигуру: вместо
+  самодельного Canvas-силуэта используются SVG-пути MuscleMap (MIT) спереди и
+  сзади. Подсвечиваются все семь групп, фигура читается в светлой и тёмной теме.
+- Выбор группы стал точнее: тап по телу определяется по цветовой маске мышц,
+  а ряд чипов под фигурой даёт доступный способ выбора для TalkBack.
+  Лицензия и атрибуция путей — `app/src/main/assets/licenses/MuscleMap-LICENSE.txt`.
+
+### Проверки
+- `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 227 тестов
+  в 32 классах, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
+  release-APK собраны, release подписан локальным debug-keystore
+  (`apksigner verify`), `versionCode 4`, `versionName 1.3.0`.
+
 ## [1.2.0] - 2026-12-07
 
 ### Добавлено

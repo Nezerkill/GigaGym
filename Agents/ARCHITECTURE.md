@@ -144,11 +144,14 @@ app/src/main/java/ru/gigagym/app/
 - Пропуск упражнения: `WorkoutViewModel.setSkipped` разрешён только без
   записанных подходов; `plannedSets` и прогресс исключают пропущенные, итог
   показывает их отдельным блоком. Шаблон и история не меняются.
-- Карта мышц: `MuscleBodyDiagram` рисует фигуру на Canvas (спереди/сзади),
-  зоны — `MuscleGroup`; тап открывает `MuscleSheet` с упражнениями группы.
+- Карта мышц: `MuscleBodyPaths` хранит вендоренные SVG-пути MuscleMap (MIT),
+  `MuscleBodyDiagram` рисует фигуру спереди/сзади, подсвечивает группу и
+  определяет тап по цветовой маске; чипы групп — доступная альтернатива.
+  Тап открывает `MuscleSheet` с упражнениями группы.
   `TodayViewModel.addExerciseToProgram` вызывает
   `GymRepository.addExerciseToProgram`, который переиспользует шаблон дня или
   создаёт «Тренировка N» и добавляет упражнение без дубликатов.
+  Лицензия путей: `app/src/main/assets/licenses/MuscleMap-LICENSE.txt`.
 - Отдых: `RestTimer` (в `data/reminder/`) — единый источник состояния отдыха
   (`StateFlow`), живёт в `AppContainer`, тик в application-scope. Ставит
   AlarmManager-сигнал конца отдыха и ongoing-уведомление с хронометром

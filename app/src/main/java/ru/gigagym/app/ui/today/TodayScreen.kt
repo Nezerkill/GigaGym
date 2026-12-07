@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -145,7 +144,12 @@ fun TodayScreen(
                 MuscleCard(
                     side = bodySide,
                     selected = selectedGroup,
-                    onSideChange = { bodySide = it },
+                    onSideChange = { newSide ->
+                        bodySide = newSide
+                        if (selectedGroup != null && selectedGroup !in MuscleBodyPaths.groups(newSide)) {
+                            selectedGroup = null
+                        }
+                    },
                     onSelect = { selectedGroup = it },
                 )
             }
@@ -384,12 +388,9 @@ private fun MuscleCard(
             selected = selected,
             side = side,
             onSelect = onSelect,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .width(190.dp),
         )
         Text(
-            text = selected?.let { "Выбрано: ${it.label}" } ?: "Всего 7 групп мышц",
+            text = selected?.let { "Выбрано: ${it.label}" } ?: "Нажми на мышцу или выбери группу ниже",
             style = MaterialTheme.typography.labelLarge,
             color = if (selected != null) {
                 MaterialTheme.colorScheme.primary
