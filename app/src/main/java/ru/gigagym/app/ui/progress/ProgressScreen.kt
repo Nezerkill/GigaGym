@@ -638,7 +638,8 @@ private fun TrainingLoadCard(load: TrainingLoad?) {
         if (ratio == null) {
             Spacer(Modifier.height(4.dp))
             Text(
-                "Нужно несколько тренировок за последние 4 недели, чтобы оценить нагрузку.",
+                "Нужно минимум 3 недели регулярных тренировок (хотя бы 4), " +
+                    "чтобы оценка нагрузки была осмысленной.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

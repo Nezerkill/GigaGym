@@ -122,18 +122,29 @@ object Metrics {
     fun trainingLoad(sessions: List<SessionResult>, today: LocalDate): TrainingLoad? {
         if (sessions.isEmpty()) return null
         val start = today.minusDays(27)
+        val inWindow = sessions.filter { !it.date.isBefore(start) && !it.date.isAfter(today) }
         val daily = DoubleArray(28)
-        sessions.forEach { session ->
+        inWindow.forEach { session ->
             val index = java.time.temporal.ChronoUnit.DAYS.between(start, session.date).toInt()
-            if (index in 0..27) daily[index] += session.totalVolumeKg
+            daily[index] += session.totalVolumeKg
         }
         val acute = daily.takeLast(7).sum()
         val chronicWeekly = daily.sum() / 4.0
-        val ratio = if (chronicWeekly > 0.0) acute / chronicWeekly else null
+
+        // ACWR осмыслен только на накопленной истории: при двух тренировках
+        // «хроническая» нагрузка почти нулевая и отношение взлетает до абсурда.
+        val spanDays = inWindow.minOfOrNull { it.date }
+            ?.let { java.time.temporal.ChronoUnit.DAYS.between(it, today) } ?: 0
+        val enoughHistory = spanDays >= MIN_LOAD_SPAN_DAYS && inWindow.size >= MIN_LOAD_SESSIONS
+        val ratio = if (enoughHistory && chronicWeekly > 0.0) acute / chronicWeekly else null
+
+        // Монотонность тоже требует нескольких тренировочных дней в неделе.
+        val trainingDaysLastWeek = daily.takeLast(7).count { it > 0.0 }
         val week = daily.takeLast(7)
         val mean = week.average()
         val deviation = kotlin.math.sqrt(week.map { (it - mean) * (it - mean) }.average())
-        val monotony = if (deviation > 0.0) mean / deviation else null
+        val monotony = if (trainingDaysLastWeek >= MIN_WEEK_DAYS && deviation > 0.0) mean / deviation else null
+
         return TrainingLoad(
             acuteKg = acute,
             chronicWeeklyKg = chronicWeekly,
@@ -142,6 +153,13 @@ object Metrics {
             strainKg = monotony?.let { acute * it },
         )
     }
+
+    /** Минимум истории для ACWR: три недели охвата и хотя бы четыре тренировки. */
+    private const val MIN_LOAD_SPAN_DAYS = 21L
+    private const val MIN_LOAD_SESSIONS = 4
+
+    /** Монотонность считается, только если в неделе было 3+ тренировочных дня. */
+    private const val MIN_WEEK_DAYS = 3
 
     /**
      * Объём текущей недели (пн–вс) по группам мышц. [groupOf] сопоставляет

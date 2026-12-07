@@ -67,6 +67,20 @@ class MetricsTest {
     }
 
     @Test
+    fun `две тренировки не дают зону риска`() {
+        val today = LocalDate.parse("2026-12-07")
+        val sessions = listOf(
+            session(today.minusDays(1).toString(), WorkSet(100.0, 10)),
+            session(today.toString(), WorkSet(100.0, 10)),
+        )
+        val load = Metrics.trainingLoad(sessions, today)!!
+
+        assertNull(load.ratio)
+        assertNull(load.zone)
+        assertNull(load.monotony)
+    }
+
+    @Test
     fun `подходы на время не входят в тоннаж`() {
         val sets = listOf(
             WorkSet(100.0, 10, RirLevel.CLOSE),

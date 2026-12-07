@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.1] - 2026-12-07
+
+### Исправлено
+- ACWR больше не показывает «Высокий риск» после пары тренировок: для оценки
+  нужна история минимум в 3 недели и 4 тренировки, иначе карточка честно
+  пишет, что данных мало. Монотонность считается только при 3+ тренировочных
+  днях в неделе.
+
+### Проверки
+- `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 261 тест
+  в 37 классах, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
+  release-APK собраны, release подписан локальным debug-keystore
+  (`apksigner verify`), `versionCode 12`, `versionName 1.6.1`.
+
 ## [1.6.0] - 2026-12-07
 
 ### Добавлено
