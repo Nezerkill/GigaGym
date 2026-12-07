@@ -19,6 +19,14 @@ import ru.gigagym.app.data.reminder.RestTimer
 import ru.gigagym.app.data.reminder.RestTimerController
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
+import ru.gigagym.app.data.update.AndroidApkInstaller
+import ru.gigagym.app.data.update.AndroidApkVerifier
+import ru.gigagym.app.data.update.GitHubReleaseSource
+import ru.gigagym.app.data.update.HttpApkDownloader
+import ru.gigagym.app.data.update.SharedPreferencesUpdateStore
+import ru.gigagym.app.data.update.UpdateManager
+import ru.gigagym.app.data.update.UrlConnectionHttpTransport
+import java.io.File
 
 class AppContainer(context: Context) {
 
@@ -40,7 +48,20 @@ class AppContainer(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val restTimer = RestTimer(scope, RestTimerController(context, reminders))
 
+    private val http = UrlConnectionHttpTransport()
+    val updates = UpdateManager(
+        scope = scope,
+        source = GitHubReleaseSource(http),
+        store = SharedPreferencesUpdateStore(context),
+        downloader = HttpApkDownloader(http),
+        verifier = AndroidApkVerifier(context),
+        installer = AndroidApkInstaller(context),
+        installedVersionName = BuildConfig.VERSION_NAME,
+        updateDir = File(context.cacheDir, "updates"),
+    )
+
     init {
+        scope.launch { updates.checkInBackground() }
         scope.launch {
             repository.ensureCatalogSeeded()
             if (settings.current.programStartEpochDay == 0L) {
