@@ -16,6 +16,7 @@ import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
+import ru.gigagym.app.data.repo.ProgramAddResult
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.data.settings.SettingsState
 import ru.gigagym.app.domain.Deload
@@ -64,6 +65,8 @@ data class TodayUiState(
     val deload: DeloadPlan? = null,
     val showDeloadBanner: Boolean = false,
     val isTrainingDay: Boolean = false,
+    /** Неархивный каталог для карты мышц. */
+    val catalog: List<ExerciseEntity> = emptyList(),
 ) {
     val totalPlannedSets: Int get() = exercises.sumOf { it.plannedSets }
     val totalDoneSets: Int get() = exercises.sumOf { it.doneSets }
@@ -119,6 +122,17 @@ class TodayViewModel(
         if (now == today.value) return
         today.value = now
         selectedDay.value = now.dayOfWeek.value
+    }
+
+    /** Добавляет упражнение из карты мышц в тренировку выбранного дня. */
+    fun addExerciseToProgram(
+        exerciseId: Long,
+        dayOfWeek: Int,
+        onDone: (ProgramAddResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            repository.addExerciseToProgram(exerciseId, dayOfWeek)?.let(onDone)
+        }
     }
 
     fun startWorkout(templateId: Long?, onReady: (Long) -> Unit) {
@@ -240,6 +254,7 @@ class TodayViewModel(
             deload = deload,
             showDeloadBanner = deload.due && !snoozed && !deloadActiveThisWeek,
             isTrainingDay = template != null,
+            catalog = base.exercises.filter { !it.isArchived }.sortedBy { it.name },
         )
     }
 }
