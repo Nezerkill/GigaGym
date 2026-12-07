@@ -32,6 +32,8 @@ app/src/main/java/ru/gigagym/app/
 │   │                        RestTimer (состояние отдыха) + RestTimerController
 │   │                        (будильник и уведомление-отсчёт)
 │   ├── health/              HealthConnectExporter (только запись тренировок и веса)
+│   ├── update/              проверка GitHub Releases, загрузка и проверка APK,
+│   │                        системный установщик, кэш в отдельных prefs
 │   └── model/               Enums: MuscleGroup, Equipment, RirLevel, ThemeMode
 ├── domain/                  чистая логика: Schedule, Streak, Metrics, PlateCalculator,
 │                            WeightSuggestionEngine, WorkoutDomain; goals/ —
@@ -59,7 +61,8 @@ app/src/main/java/ru/gigagym/app/
 ## Поток данных
 
 `AppContainer` создаёт `AppDatabase`, `GymRepository`, `AppSettings`,
-`PhotoStore`, `ReminderScheduler`, `BackupManager`, `HealthConnectExporter`.
+`PhotoStore`, `ReminderScheduler`, `BackupManager`, `HealthConnectExporter`,
+`UrlConnectionHttpTransport` и `UpdateManager`.
 Экраны получают контейнер через `rememberAppContainer()` и создают ViewModel
 через `viewModel(factory = appViewModelFactory { ... })`.
 
@@ -165,6 +168,21 @@ app/src/main/java/ru/gigagym/app/
   Android 12+ рядом с динамической палитрой она остаётся бренд-зелёной.
   В RemoteViews нельзя использовать
   `android.view.View` — разделители делать `TextView`.
+- Обновления: `UpdateManager` (`data/update/`) — машина состояний
+  `Idle → Checking → UpToDate/Available → Downloading → ReadyToInstall` с
+  `Error(message, retry)`. Ручная проверка из настроек обходит троттлинг, тихая
+  (`checkInBackground`) выполняется при запуске не чаще раза в 24 часа, при
+  ошибке молчит и не показывает уведомлений. `GitHubReleaseSource` читает
+  `/releases/latest` (HTTPS, только хосты GitHub), `ReleaseInfo` содержит тег,
+  `versionName` без `v`, страницу, URL/имя/размер APK и digest. Кэш последнего
+  релиза и время проверки лежат в отдельных prefs `gigagym_update`; JSON-бэкап
+  не меняется. `HttpApkDownloader` пишет `.part` с лимитом 200 МиБ, ручными
+  редиректами и повторной проверкой HTTPS/хостов; `AndroidApkVerifier`
+  проверяет package name, строго больший `versionCode`, SHA-256 (если GitHub его
+  вернул) и совпадение набора подписей; при ошибке файл удаляется. Установка —
+  только через системный установщик (`REQUEST_INSTALL_PACKAGES`,
+  `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES`, FileProvider
+  `${applicationId}.fileprovider`). Сеть ограничена `INTERNET`; телеметрии нет.
 - Health Connect: `HealthConnectExporter` пишет только завершённые тренировки
   (`EXERCISE_TYPE_STRENGTH_TRAINING`) и замеры веса, с
   `Metadata.activelyRecorded(Device.TYPE_PHONE, clientRecordId)` для
@@ -228,5 +246,6 @@ exercise/{id}, exerciseEdit/{id} (0 — новое).
 schema 5 и старый schema 4, пропуск упражнения, прогресс/условия/агрегация
 целей, маппинг источников, правила напоминаний и интеграция Room+repository
 (реактивный прогресс, автоархивация, возобновление, ручные тесты, обхваты и
-кардио). Новую доменную логику добавлять с тестами. `lintDebug` должен
-проходить без ошибок.
+кардио), обновления (парсинг версий и релиза, GitHub-источник, кэш, машина
+состояний и троттлинг, загрузка/отмена, digest и установщик). Новую доменную
+логику добавлять с тестами. `lintDebug` должен проходить без ошибок.
