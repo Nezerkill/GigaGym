@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.3] - 2026-12-10
+
+### Исправлено
+- Подсказка нового веса после прошлой тренировки округляется до веса,
+  который набирается имеющимися блинами, и не опускается ниже грифа — так же,
+  как разминка. Раньше предлагался произвольный шаг упражнения (например,
+  21,5 кг при наборе 20/2,5).
+
+### Проверки
+- `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 266 тестов
+  в 37 классах, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
+  release-APK собраны, release подписан локальным debug-keystore
+  (`apksigner verify`), `versionCode 14`, `versionName 1.6.3`.
+
 ## [1.6.2] - 2026-12-10
 
 ### Исправлено

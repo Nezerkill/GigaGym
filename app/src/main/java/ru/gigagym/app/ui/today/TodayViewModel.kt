@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
+import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.health.HealthSnapshot
@@ -263,6 +264,16 @@ class TodayViewModel(
                     ),
                     history = historyForExercise,
                     deloadFactor = factor,
+                    loadStepKg = if (exercise.equipment == Equipment.BARBELL) {
+                        (settings.current.plateWeightsKg.minOrNull() ?: 0.0) * 2
+                    } else {
+                        0.0
+                    },
+                    minWeightKg = if (exercise.equipment == Equipment.BARBELL) {
+                        exercise.barWeightKg ?: 20.0
+                    } else {
+                        0.0
+                    },
                 ),
                 startWeightKg = item.startWeightKg,
             )

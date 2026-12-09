@@ -500,6 +500,12 @@ class WorkoutViewModel(
                     WorkSetUi.fromEntity(it, timed = exercise.isTimed)
                 }
             val historyForExercise = history[exercise.id].orEmpty()
+            val minPlate = settings.current.plateWeightsKg.minOrNull() ?: 0.0
+            val barKg = if (exercise.equipment == Equipment.BARBELL) {
+                exercise.barWeightKg ?: 20.0
+            } else {
+                0.0
+            }
             WorkoutItemUi(
                 sessionExerciseId = item.id,
                 exercise = exercise,
@@ -508,7 +514,13 @@ class WorkoutViewModel(
                 repMax = item.repMax,
                 note = item.note,
                 sets = sets,
-                suggestion = WeightSuggestionEngine.suggest(plan, historyForExercise, c.delta),
+                suggestion = WeightSuggestionEngine.suggest(
+                    plan = plan,
+                    history = historyForExercise,
+                    deloadFactor = c.delta,
+                    loadStepKg = if (barKg > 0.0) minPlate * 2 else 0.0,
+                    minWeightKg = barKg,
+                ),
                 lastSummary = historyForExercise.firstOrNull()
                     ?.let { HistoryMapper.summary(it.sets) },
                 restSeconds = exercise.restSeconds,

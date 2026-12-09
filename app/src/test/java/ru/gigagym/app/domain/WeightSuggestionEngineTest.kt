@@ -60,6 +60,31 @@ class WeightSuggestionEngineTest {
     }
 
     @Test
+    fun `новый вес привязывается к имеющимся блинам`() {
+        val history = listOf(
+            session(
+                1, "2025-12-01",
+                listOf(
+                    working(20.0, 12, RirLevel.WITH_RESERVE),
+                    working(20.0, 12, RirLevel.WITH_RESERVE),
+                    working(20.0, 12, RirLevel.WITH_RESERVE),
+                ),
+            ),
+        )
+        // Шаг упражнения 1,25 кг, но блины дают только шаг 2,5 кг от грифа 20 кг.
+        val result = WeightSuggestionEngine.suggest(
+            plan.copy(stepKg = 1.25),
+            history,
+            loadStepKg = 2.5,
+            minWeightKg = 20.0,
+        )
+
+        assertEquals(SuggestionKind.INCREASE, result.kind)
+        assertEquals(22.5, result.weightKg!!, 0.001)
+        assertTrue(result.advice.contains("22,5"))
+    }
+
+    @Test
     fun `линейная прогрессия прибавляет шаг после выполненной тренировки`() {
         val history = listOf(
             session(
