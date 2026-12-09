@@ -311,6 +311,7 @@ class WorkoutViewModel(
         } else {
             0.0
         }
+        val minPlate = settings.current.plateWeightsKg.minOrNull() ?: 0.0
         val warmups = WarmupCalculator.sets(
             workingWeightKg = workingWeight,
             stepKg = item.exercise.weightStepKg,
@@ -318,6 +319,7 @@ class WorkoutViewModel(
             repMax = item.repMax,
             minWeightKg = barKg,
             includeBar = barKg > 0.0,
+            loadStepKg = if (barKg > 0.0) minPlate * 2 else 0.0,
         )
         if (warmups.isEmpty()) return
         viewModelScope.launch {

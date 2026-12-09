@@ -15,6 +15,7 @@ import ru.gigagym.app.data.media.PhotoStore
 import ru.gigagym.app.data.reminder.NotificationChannels
 import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.reminder.GoalReminderScheduler
+import ru.gigagym.app.data.reminder.PrefsRestTimerStore
 import ru.gigagym.app.data.reminder.RestTimer
 import ru.gigagym.app.data.reminder.RestTimerController
 import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
@@ -47,7 +48,11 @@ class AppContainer(context: Context) {
     val health = HealthConnectExporter(context, repository)
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val restTimer = RestTimer(scope, RestTimerController(context, reminders))
+    val restTimer = RestTimer(
+        scope = scope,
+        host = RestTimerController(context, reminders),
+        store = PrefsRestTimerStore(context),
+    )
     val workoutNotifier = WorkoutStatusNotifier(context)
 
     private val http = UrlConnectionHttpTransport()

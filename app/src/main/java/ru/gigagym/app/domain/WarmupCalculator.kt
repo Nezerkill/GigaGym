@@ -51,6 +51,8 @@ object WarmupCalculator {
         repMax: Int = 12,
         minWeightKg: Double = 0.0,
         includeBar: Boolean = false,
+        /** Минимальный шаг, который набирается блинами: 2 × самый лёгкий блин. */
+        loadStepKg: Double = 0.0,
     ): List<WarmupSet> {
         if (workingWeightKg <= 0.0) return emptyList()
         // Рабочий вес не выше грифа: разминаться нечем, это и есть пустой гриф.
@@ -58,13 +60,15 @@ object WarmupCalculator {
 
         val repsLight = if (timed) (repMax / 2).coerceAtLeast(10) else 10
         val repsHeavy = if (timed) (repMax / 2).coerceAtLeast(5) else 5
-        val light = WeightSuggestionEngine.roundToStep(
-            maxOf(workingWeightKg * 0.5, minWeightKg),
-            stepKg,
+        val light = snapToPlates(
+            WeightSuggestionEngine.roundToStep(maxOf(workingWeightKg * 0.5, minWeightKg), stepKg),
+            minWeightKg,
+            loadStepKg,
         )
-        val heavy = WeightSuggestionEngine.roundToStep(
-            maxOf(workingWeightKg * 0.75, minWeightKg),
-            stepKg,
+        val heavy = snapToPlates(
+            WeightSuggestionEngine.roundToStep(maxOf(workingWeightKg * 0.75, minWeightKg), stepKg),
+            minWeightKg,
+            loadStepKg,
         )
 
         return buildList {
@@ -74,5 +78,12 @@ object WarmupCalculator {
         }
             .distinctBy { it.weightKg }
             .sortedBy { it.weightKg }
+    }
+
+    /** Приводит вес к тому, что реально набирается имеющимися блинами. */
+    private fun snapToPlates(weightKg: Double, baseKg: Double, loadStepKg: Double): Double {
+        if (loadStepKg <= 0.0) return weightKg
+        val steps = Math.round((weightKg - baseKg) / loadStepKg)
+        return baseKg + steps * loadStepKg
     }
 }

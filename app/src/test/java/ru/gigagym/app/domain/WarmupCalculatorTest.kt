@@ -67,6 +67,19 @@ class WarmupCalculatorTest {
     }
 
     @Test
+    fun `вес разминки набирается имеющимися блинами`() {
+        val sets = WarmupCalculator.sets(
+            workingWeightKg = 28.5,
+            stepKg = 0.5,
+            minWeightKg = 20.0,
+            includeBar = true,
+            loadStepKg = 2.5,
+        )
+
+        assertEquals(listOf(20.0, 22.5), sets.map { it.weightKg })
+    }
+
+    @Test
     fun `рабочий вес на пустом грифе не требует разминки`() {
         assertTrue(
             WarmupCalculator.sets(

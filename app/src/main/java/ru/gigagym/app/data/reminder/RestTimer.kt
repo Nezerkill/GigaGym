@@ -1,5 +1,6 @@
 package ru.gigagym.app.data.reminder
 
+import android.content.Context
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,6 +20,29 @@ data class RestTimerState(
     val exerciseName: String? = null,
 ) {
     val isResting: Boolean get() = remaining > 0
+}
+
+/** Снимок отдыха, который переживает смерть процесса. */
+data class RestTimerSnapshot(
+    val remainingSec: Int,
+    val total: Int,
+    val exerciseName: String,
+    /** Момент сохранения по монотонным часам: после перезагрузки он станет больше now(). */
+    val savedAtElapsedMs: Long,
+)
+
+/** Хранилище снимка отдыха: SharedPreferences в приложении, память в тестах. */
+interface RestTimerStore {
+    fun load(): RestTimerSnapshot?
+    fun save(snapshot: RestTimerSnapshot)
+    fun clear()
+}
+
+/** По умолчанию ничего не сохраняет: тестам и виджетам это не нужно. */
+object NoRestTimerStore : RestTimerStore {
+    override fun load(): RestTimerSnapshot? = null
+    override fun save(snapshot: RestTimerSnapshot) = Unit
+    override fun clear() = Unit
 }
 
 /** Побочные эффекты таймера отдыха: будильник и уведомление-отсчёт. */
@@ -48,6 +72,7 @@ interface RestTimerHost {
 class RestTimer(
     private val scope: CoroutineScope,
     private val host: RestTimerHost,
+    private val store: RestTimerStore = NoRestTimerStore,
     private val now: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     private val lock = Any()
@@ -63,12 +88,56 @@ class RestTimer(
     /** Дедлайн отдыха по монотонным часам; null — отдыха нет. */
     private var deadlineMs: Long? = null
 
+    init {
+        restore()
+    }
+
+    /**
+     * Поднимает отдых после смерти процесса: уведомление и будильник живут
+     * в системе, а состояние в памяти теряется. Если отдых уже прошёл или
+     * устройство перезагружалось (монотонные часы меньше сохранённых),
+     * остатки убираются.
+     */
+    private fun restore() = synchronized(lock) {
+        val snapshot = store.load() ?: return
+        val elapsedSec = ((now() - snapshot.savedAtElapsedMs) / 1000L).toInt()
+        val remaining = snapshot.remainingSec - elapsedSec
+        if (elapsedSec < 0 || remaining <= 0) {
+            store.clear()
+            host.cancelAlarm()
+            host.hideCountdown()
+            return
+        }
+        deadlineMs = now() + remaining * 1000L
+        _state.value = RestTimerState(
+            remaining = remaining,
+            total = maxOf(snapshot.total, remaining),
+            exerciseName = snapshot.exerciseName,
+        )
+        host.showCountdown(remaining, _state.value.total, snapshot.exerciseName)
+        runTicker()
+    }
+
+    private fun persistLocked() {
+        val current = _state.value
+        if (!current.isResting || deadlineMs == null) return
+        store.save(
+            RestTimerSnapshot(
+                remainingSec = remainingLocked(),
+                total = current.total,
+                exerciseName = current.exerciseName.orEmpty(),
+                savedAtElapsedMs = now(),
+            ),
+        )
+    }
+
     fun start(seconds: Int, exerciseName: String) = synchronized(lock) {
         if (seconds <= 0) return
         deadlineMs = now() + seconds * 1000L
         _state.value = RestTimerState(remaining = seconds, total = seconds, exerciseName = exerciseName)
         host.showCountdown(seconds, seconds, exerciseName)
         host.scheduleAlarm(seconds, exerciseName)
+        persistLocked()
         runTicker()
     }
 
@@ -82,6 +151,7 @@ class RestTimer(
         ticker = null
         deadlineMs = null
         _state.value = RestTimerState()
+        store.clear()
         host.cancelAlarm()
         host.hideCountdown()
     }
@@ -94,6 +164,7 @@ class RestTimer(
         _state.value = current.copy(remaining = newRemaining, total = maxOf(current.total, newRemaining))
         host.showCountdown(newRemaining, _state.value.total, current.exerciseName)
         host.scheduleAlarm(newRemaining, current.exerciseName.orEmpty())
+        persistLocked()
     }
 
     /**
@@ -158,6 +229,44 @@ class RestTimer(
         val wasResting = _state.value.isResting
         deadlineMs = null
         _state.value = RestTimerState()
+        store.clear()
         if (wasResting) _finished.tryEmit(Unit)
+    }
+}
+
+/** Снимок отдыха в SharedPreferences: переживает смерть процесса приложения. */
+class PrefsRestTimerStore(context: Context) : RestTimerStore {
+
+    private val prefs = context.getSharedPreferences("gigagym_rest_timer", Context.MODE_PRIVATE)
+
+    override fun load(): RestTimerSnapshot? {
+        val savedAt = prefs.getLong(KEY_SAVED_AT, 0L)
+        if (savedAt <= 0L) return null
+        return RestTimerSnapshot(
+            remainingSec = prefs.getInt(KEY_REMAINING, 0),
+            total = prefs.getInt(KEY_TOTAL, 0),
+            exerciseName = prefs.getString(KEY_NAME, "").orEmpty(),
+            savedAtElapsedMs = savedAt,
+        )
+    }
+
+    override fun save(snapshot: RestTimerSnapshot) {
+        prefs.edit()
+            .putInt(KEY_REMAINING, snapshot.remainingSec)
+            .putInt(KEY_TOTAL, snapshot.total)
+            .putString(KEY_NAME, snapshot.exerciseName)
+            .putLong(KEY_SAVED_AT, snapshot.savedAtElapsedMs)
+            .apply()
+    }
+
+    override fun clear() {
+        prefs.edit().clear().apply()
+    }
+
+    private companion object {
+        const val KEY_REMAINING = "remaining"
+        const val KEY_TOTAL = "total"
+        const val KEY_NAME = "name"
+        const val KEY_SAVED_AT = "saved_at"
     }
 }

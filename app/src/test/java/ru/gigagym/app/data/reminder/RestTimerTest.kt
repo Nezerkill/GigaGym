@@ -31,6 +31,16 @@ private class FakeHost : RestTimerHost {
     }
 }
 
+private class FakeStore(var snapshot: RestTimerSnapshot? = null) : RestTimerStore {
+    override fun load(): RestTimerSnapshot? = snapshot
+    override fun save(snapshot: RestTimerSnapshot) {
+        this.snapshot = snapshot
+    }
+    override fun clear() {
+        snapshot = null
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class RestTimerTest {
 
@@ -238,6 +248,54 @@ class RestTimerTest {
         assertTrue(host.calls.contains("cancelAlarm"))
         assertTrue(host.calls.contains("hideCountdown"))
         backgroundScope.coroutineContext.cancelChildren()
+    }
+
+    @Test
+    fun `отдых восстанавливается после смерти процесса`() = runTest {
+        val host = FakeHost()
+        val store = FakeStore()
+        var now = 0L
+        val first = RestTimer(backgroundScope, host, store) { now }
+        first.start(60, "Присед")
+
+        // Процесс умер, приложение открыли заново через 10 секунд.
+        now = 10_000
+        val second = RestTimer(backgroundScope, host, store) { now }
+
+        assertEquals(50, second.state.value.remaining)
+        assertEquals(60, second.state.value.total)
+        assertEquals("Присед", second.state.value.exerciseName)
+        assertTrue(host.calls.contains("showCountdown(50, 60, Присед)"))
+        backgroundScope.coroutineContext.cancelChildren()
+    }
+
+    @Test
+    fun `просроченный отдых не восстанавливается`() = runTest {
+        val host = FakeHost()
+        val store = FakeStore(
+            RestTimerSnapshot(remainingSec = 5, total = 5, exerciseName = "Тяга", savedAtElapsedMs = 0),
+        )
+
+        val timer = RestTimer(backgroundScope, host, store) { 60_000 }
+
+        assertFalse(timer.state.value.isResting)
+        assertTrue(store.snapshot == null)
+        assertTrue(host.calls.contains("hideCountdown"))
+        assertTrue(host.calls.contains("cancelAlarm"))
+    }
+
+    @Test
+    fun `после перезагрузки отдых сбрасывается`() = runTest {
+        val host = FakeHost()
+        val store = FakeStore(
+            RestTimerSnapshot(remainingSec = 60, total = 60, exerciseName = "Жим", savedAtElapsedMs = 500_000),
+        )
+
+        // Монотонные часы после ребута меньше сохранённого значения.
+        val timer = RestTimer(backgroundScope, host, store) { 10_000 }
+
+        assertFalse(timer.state.value.isResting)
+        assertTrue(store.snapshot == null)
     }
 
     @Test

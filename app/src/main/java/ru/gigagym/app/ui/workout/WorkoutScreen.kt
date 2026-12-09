@@ -1045,6 +1045,7 @@ private fun WorkoutExerciseCard(
             repMax = item.repMax,
             minWeightKg = barKg,
             includeBar = barKg > 0.0,
+            loadStepKg = if (barKg > 0.0) (availablePlates.minOrNull() ?: 0.0) * 2 else 0.0,
         )
         AlertDialog(
             onDismissRequest = { showWarmup = false },
