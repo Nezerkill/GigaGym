@@ -3,6 +3,7 @@ package ru.gigagym.app.data.health
 import android.content.Context
 import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
@@ -76,11 +77,11 @@ data class HealthSnapshot(
 }
 
 /**
- * Экспорт в Health Connect: только завершённые тренировки и замеры веса.
+ * Экспорт в Health Connect: завершённые тренировки и замеры веса; чтение
+ * используется для импорта сна, шагов, пульса и веса.
  *
- * Импорт и чтение не используются. Для идемпотентности каждой записи задаётся
- * стабильный clientRecordId, поэтому повторный экспорт обновляет те же данные,
- * а не создаёт дубли.
+ * Для идемпотентности каждой записи задаётся стабильный clientRecordId,
+ * поэтому повторный экспорт обновляет те же данные, а не создаёт дубли.
  */
 class HealthConnectExporter(
     private val context: Context,
@@ -198,7 +199,8 @@ class HealthConnectExporter(
                 ),
             ).records
                 .filter { it.endTime.isAfter(now.minus(1, ChronoUnit.DAYS)) }
-                .sumOf { Duration.between(it.startTime, it.endTime).toMinutes().toInt() }
+                .map { TimeInterval(it.startTime, it.endTime) }
+                .let(::totalNonOverlappingMinutes)
                 .takeIf { it > 0 }
         } else {
             null
@@ -206,12 +208,15 @@ class HealthConnectExporter(
 
         val steps = if (HealthPermission.getReadPermission(StepsRecord::class) in granted) {
             val startOfDay = LocalDate.now().atStartOfDay(zone).toInstant()
-            client.readRecords(
-                ReadRecordsRequest(
-                    recordType = StepsRecord::class,
+            // Агрегат HC сам схлопывает перекрывающиеся записи телефона и часов,
+            // в отличие от суммы всех StepsRecord по источникам.
+            val aggregate = client.aggregate(
+                AggregateRequest(
+                    metrics = setOf(StepsRecord.COUNT_TOTAL),
                     timeRangeFilter = TimeRangeFilter.between(startOfDay, now),
                 ),
-            ).records.sumOf { it.count }.toInt()
+            )
+            aggregate[StepsRecord.COUNT_TOTAL]?.toInt()
         } else {
             null
         }
@@ -250,6 +255,26 @@ class HealthConnectExporter(
 
     /** Подтягивает свежий вес из Health Connect в дневник веса. */
     suspend fun importLatestWeight(): Double? {
+        val (kg, epochDay) = latestWeight() ?: return null
+        repository.upsertBodyWeight(epochDay, kg)
+        return kg
+    }
+
+    /**
+     * Импортирует свежий вес, но возвращает значение только при реальном
+     * изменении: повторный запуск с тем же весом не трогает дневник и не
+     * повод для уведомления.
+     */
+    suspend fun importLatestWeightIfChanged(): Double? {
+        val (kg, epochDay) = latestWeight() ?: return null
+        val existing = repository.bodyWeightsOnce()
+            .firstOrNull { it.epochDay == epochDay }?.kg
+        if (existing == kg) return null
+        repository.upsertBodyWeight(epochDay, kg)
+        return kg
+    }
+
+    private suspend fun latestWeight(): Pair<Double, Long>? {
         if (HealthPermission.getReadPermission(WeightRecord::class) !in grantedReadPermissions()) return null
         val now = Instant.now()
         val record = client().readRecords(
@@ -258,10 +283,8 @@ class HealthConnectExporter(
                 timeRangeFilter = TimeRangeFilter.between(now.minus(30, ChronoUnit.DAYS), now),
             ),
         ).records.maxByOrNull { it.time } ?: return null
-        val kg = record.weight.inKilograms
         val epochDay = record.time.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
-        repository.upsertBodyWeight(epochDay, kg)
-        return kg
+        return record.weight.inKilograms to epochDay
     }
 
     private fun client(): HealthConnectClient = HealthConnectClient.getOrCreate(context)
@@ -269,4 +292,33 @@ class HealthConnectExporter(
     private companion object {
         const val MAX_BATCH = 500
     }
+}
+
+/** Полуинтервал времени [start, end) для дедупликации записей из разных источников. */
+internal data class TimeInterval(val start: Instant, val end: Instant)
+
+/**
+ * Суммарные минуты без двойного счёта: пересекающиеся и вложенные интервалы
+ * (например, телефон и часы записали один и тот же сон) сливаются в один
+ * отрезок. Пустые и вывернутые интервалы игнорируются.
+ */
+internal fun totalNonOverlappingMinutes(intervals: List<TimeInterval>): Int {
+    val sorted = intervals
+        .filter { it.end.isAfter(it.start) }
+        .sortedBy { it.start }
+    if (sorted.isEmpty()) return 0
+    var totalSeconds = 0L
+    var currentStart = sorted.first().start
+    var currentEnd = sorted.first().end
+    for (interval in sorted.drop(1)) {
+        if (!interval.start.isAfter(currentEnd)) {
+            if (interval.end.isAfter(currentEnd)) currentEnd = interval.end
+        } else {
+            totalSeconds += Duration.between(currentStart, currentEnd).seconds
+            currentStart = interval.start
+            currentEnd = interval.end
+        }
+    }
+    totalSeconds += Duration.between(currentStart, currentEnd).seconds
+    return (totalSeconds / 60).toInt()
 }

@@ -34,6 +34,8 @@ import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.ScreenTopBar
+import ru.gigagym.app.ui.util.DateField
+import java.time.LocalDate
 
 @Composable
 fun GoalEditorScreen(
@@ -94,34 +96,43 @@ fun GoalEditorScreen(
                             label = { Text("Описание (необязательно)") },
                             minLines = 2,
                         )
-                        OutlinedTextField(
-                            value = draft.startDateText,
-                            onValueChange = { value ->
-                                viewModel.updateDraft { current ->
-                                    current.copy(
-                                        startDateText = value,
-                                        startEpochDay = parseEpochDay(value) ?: current.startEpochDay,
-                                    )
+                        DateField(
+                            label = "Дата начала",
+                            date = LocalDate.ofEpochDay(draft.startEpochDay),
+                            onChange = { date ->
+                                viewModel.updateDraft {
+                                    it.copy(startEpochDay = date.toEpochDay(), startDateText = date.toString())
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Дата начала (ГГГГ-ММ-ДД)") },
-                            singleLine = true,
                         )
-                        OutlinedTextField(
-                            value = draft.deadlineDateText,
-                            onValueChange = { value ->
-                                viewModel.updateDraft { current ->
-                                    current.copy(
-                                        deadlineDateText = value,
-                                        deadlineEpochDay = value.takeIf(String::isNotBlank)?.let(::parseEpochDay),
-                                    )
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Срок (необязательно, ГГГГ-ММ-ДД)") },
-                            singleLine = true,
-                        )
+                        val deadline = draft.deadlineEpochDay
+                        if (deadline == null) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.updateDraft {
+                                        it.copy(
+                                            deadlineEpochDay = it.startEpochDay,
+                                            deadlineDateText = LocalDate.ofEpochDay(it.startEpochDay).toString(),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Добавить срок") }
+                        } else {
+                            DateField(
+                                label = "Срок",
+                                date = LocalDate.ofEpochDay(deadline),
+                                onChange = { date ->
+                                    viewModel.updateDraft {
+                                        it.copy(deadlineEpochDay = date.toEpochDay(), deadlineDateText = date.toString())
+                                    }
+                                },
+                            )
+                            androidx.compose.material3.TextButton(
+                                onClick = { viewModel.updateDraft { it.copy(deadlineEpochDay = null, deadlineDateText = "") } },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Убрать срок") }
+                        }
                         OutlinedTextField(
                             value = draft.note,
                             onValueChange = { value -> viewModel.updateDraft { it.copy(note = value) } },
@@ -138,7 +149,7 @@ fun GoalEditorScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Напоминать о проверке", style = MaterialTheme.typography.bodyLarge)
-                                Text("Расписание пока не включено", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Уведомление придёт в 9:00 по местному времени", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Switch(
                                 checked = draft.remindersEnabled,
@@ -394,5 +405,3 @@ private fun unitName(unit: String): String = mapOf(
     "REPS" to "повт.", "SECONDS" to "сек.", "METERS" to "м", "KG" to "кг",
     "CM" to "см", "KM" to "км", "MINUTES" to "мин.", "MINUTES_PER_KM" to "мин./км", "COUNT" to "раз",
 )[unit] ?: unit
-
-private fun parseEpochDay(text: String): Long? = runCatching { java.time.LocalDate.parse(text).toEpochDay() }.getOrNull()

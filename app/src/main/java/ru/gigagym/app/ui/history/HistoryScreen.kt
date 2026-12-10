@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -118,29 +120,48 @@ fun HistoryScreen(
 
             if (state.listMode) {
                 item(key = "filters") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item(key = "all") {
-                            FilterChip(
-                                selected = state.filterExerciseId == null,
-                                onClick = { viewModel.setExerciseFilter(null) },
-                                label = { Text("Все упражнения") },
-                            )
-                        }
-                        items(state.filterOptions, key = { it.id }) { option ->
-                            FilterChip(
-                                selected = state.filterExerciseId == option.id,
-                                onClick = { viewModel.setExerciseFilter(option.id) },
-                                label = { Text(option.name) },
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.query,
+                            onValueChange = viewModel::setQuery,
+                            label = { Text("Поиск по упражнению") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "all") {
+                                FilterChip(
+                                    selected = state.filterExerciseId == null,
+                                    onClick = { viewModel.setExerciseFilter(null) },
+                                    label = { Text("Все упражнения") },
+                                )
+                            }
+                            items(state.filterOptions, key = { it.id }) { option ->
+                                FilterChip(
+                                    selected = state.filterExerciseId == option.id,
+                                    onClick = { viewModel.setExerciseFilter(option.id) },
+                                    label = { Text(option.name) },
+                                )
+                            }
                         }
                     }
                 }
                 if (state.months.isEmpty()) {
                     item(key = "list-empty") {
-                        EmptyState(
-                            title = "Пока пусто",
-                            text = "Завершённых тренировок нет. Начни тренировку с главного экрана.",
-                        )
+                        val filtered = state.query.isNotBlank() || state.filterExerciseId != null
+                        if (filtered) {
+                            EmptyState(
+                                title = "Ничего не найдено",
+                                text = "Под этот поиск и фильтр тренировок нет. Попробуй другое упражнение.",
+                                actionText = "Сбросить фильтры",
+                                onAction = viewModel::clearFilters,
+                            )
+                        } else {
+                            EmptyState(
+                                title = "Пока пусто",
+                                text = "Завершённых тренировок нет. Начни тренировку с главного экрана.",
+                            )
+                        }
                     }
                 } else {
                     state.months.forEach { group ->
@@ -265,7 +286,7 @@ private fun CalendarCard(
                 week.forEach { cell ->
                     val date = cell.date
                     if (date == null) {
-                        Spacer(Modifier.weight(1f).height(44.dp))
+                        Spacer(Modifier.weight(1f).height(48.dp))
                     } else {
                         DayCell(cell = cell, onClick = { onSelectDate(date) })
                     }
@@ -306,7 +327,7 @@ private fun RowScope.DayCell(cell: HistoryDayCell, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .weight(1f)
-            .height(44.dp)
+            .height(48.dp)
             .clip(shape)
             .background(background)
             .then(
@@ -413,7 +434,11 @@ private fun ExerciseFocusCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            LineChart(points = focus.points, height = 130.dp)
+            LineChart(
+                points = focus.points,
+                height = 130.dp,
+                xLabels = focus.pointDates.map { Dates.short(it) },
+            )
         } else {
             Spacer(Modifier.height(10.dp))
             Text(
@@ -506,7 +531,7 @@ private fun SessionCard(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
                         .clickable(onClick = onDelete)
-                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                        .padding(vertical = 14.dp, horizontal = 8.dp),
                 )
             }
         }
@@ -524,6 +549,7 @@ private fun ExerciseBlock(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { onOpenExercise(exercise.exerciseId) }
+                .heightIn(min = 48.dp)
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

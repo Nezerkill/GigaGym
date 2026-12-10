@@ -326,7 +326,7 @@ private fun OverviewCard(state: ProgressUiState) {
                 label = "вес",
                 value = state.currentWeightKg?.let { "${it.format()} кг" } ?: "—",
                 modifier = Modifier.weight(1f),
-                hint = state.weightChange30d?.let { "${signedKg(it)} за 30 дней" } ?: "нет динамики",
+                hint = weightChangeText(state) ?: "нет динамики",
             )
         }
     }
@@ -394,9 +394,9 @@ private fun BodyWeightCard(
                     style = MaterialTheme.typography.headlineSmall,
                 )
             }
-            state.weightChange30d?.let { change ->
+            weightChangeText(state)?.let { text ->
                 Text(
-                    text = "${signedKg(change)} за 30 дней",
+                    text = text,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -407,23 +407,14 @@ private fun BodyWeightCard(
             Spacer(Modifier.height(12.dp))
             val chartWeights = remember(state.weights) { state.weights.takeLast(30) }
             val points = remember(chartWeights) { chartWeights.map { it.kg.toFloat() } }
+            val labels = remember(chartWeights) {
+                chartWeights.map { Dates.short(LocalDate.ofEpochDay(it.epochDay)) }
+            }
             LineChart(
                 points = points,
                 height = 120.dp,
+                xLabels = labels,
             )
-            Row(Modifier.fillMaxWidth()) {
-                Text(
-                    text = Dates.short(LocalDate.ofEpochDay(chartWeights.first().epochDay)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = Dates.short(LocalDate.ofEpochDay(chartWeights.last().epochDay)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         } else {
             Spacer(Modifier.height(6.dp))
             Text(
@@ -471,7 +462,7 @@ private fun BodyWeightCard(
                     )
                     IconButton(
                         onClick = { onDelete(weight) },
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Delete,
@@ -543,7 +534,7 @@ private fun BodyMeasurementCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     TextButton(onClick = { onEdit(measurement) }) { Text("Изменить") }
-                    IconButton(onClick = { onDelete(measurement) }, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = { onDelete(measurement) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Delete, contentDescription = "Удалить замер")
                     }
                 }
@@ -760,7 +751,7 @@ private fun CardioCard(log: CardioLogEntity, onEdit: () -> Unit, onDelete: () ->
                     )
                 }
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
                     contentDescription = "Удалить кардио",
@@ -949,6 +940,13 @@ private fun cardioTypeName(type: String): String = when (type) {
     "ROW" -> "Гребля"
     else -> "Другое"
 }
+
+/** «+1,2 кг за 12 дней» или null, если менять нечего. */
+private fun weightChangeText(state: ProgressUiState): String? =
+    state.weightChange30d?.let { change ->
+        listOfNotNull(signedKg(change), weightChangeCaption(state.weightChangeDays))
+            .joinToString(" ")
+    }
 
 private fun signedKg(value: Double): String {
     val sign = when {

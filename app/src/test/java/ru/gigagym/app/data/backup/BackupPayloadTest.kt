@@ -3,7 +3,10 @@ package ru.gigagym.app.data.backup
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
+import ru.gigagym.app.data.model.ThemeMode
+import ru.gigagym.app.data.settings.SettingsState
 
 class BackupPayloadTest {
 
@@ -83,7 +86,7 @@ class BackupPayloadTest {
     }
 
     @Test
-    fun `схема 5 сохраняет цели замеры тесты историю и единицы подходов`() {
+    fun `схема 6 сохраняет цели замеры тесты историю и единицы подходов`() {
         val payload = BackupPayload(
             schema = BackupManager.SCHEMA_VERSION,
             exercises = listOf(
@@ -177,7 +180,7 @@ class BackupPayloadTest {
             json.encodeToString(BackupPayload.serializer(), payload),
         )
 
-        assertEquals(5, decoded.schema)
+        assertEquals(6, decoded.schema)
         assertEquals(true, decoded.exercises.single().distanceCapable)
         assertEquals(90, decoded.sets[0].durationSeconds)
         assertEquals(25.5, decoded.sets[1].distanceMeters!!, 0.0)
@@ -239,5 +242,36 @@ class BackupPayloadTest {
         assertEquals(emptyList<BodyMeasurementDto>(), decoded.bodyMeasurements)
         assertEquals(emptyList<GoalTestDto>(), decoded.goalTests)
         assertEquals(emptyList<GoalStatusHistoryDto>(), decoded.goalStatusHistory)
+        assertNull(decoded.settings)
+    }
+
+    @Test
+    fun `настройки сохраняются в JSON и старые бэкапы дают null`() {
+        val settings = SettingsState(
+            themeMode = ThemeMode.LIGHT,
+            onboardingDone = true,
+            vibrationEnabled = false,
+            restNotificationEnabled = false,
+            reminderDays = setOf(1, 5),
+        )
+        val payload = BackupPayload(
+            schema = BackupManager.SCHEMA_VERSION,
+            exercises = emptyList(),
+            settings = settings,
+        )
+
+        val decoded = json.decodeFromString(
+            BackupPayload.serializer(),
+            json.encodeToString(BackupPayload.serializer(), payload),
+        )
+
+        assertEquals(settings, decoded.settings)
+
+        val legacy = json.decodeFromString(
+            BackupPayload.serializer(),
+            """{"app":"GigaGym","schema":5,"exercises":[]}""",
+        )
+
+        assertNull(legacy.settings)
     }
 }

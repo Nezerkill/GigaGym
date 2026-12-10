@@ -1,6 +1,8 @@
 package ru.gigagym.app.ui.workout
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
@@ -82,5 +84,36 @@ class WorkoutUiStateTest {
 
         assertEquals(false, skipped.isComplete)
         assertEquals(true, normal.isComplete)
+    }
+
+    @Test
+    fun `пустая тренировка не считается завершаемой`() {
+        val empty = WorkoutUiState(items = listOf(item(1, planned = 3, skipped = false)))
+        assertFalse(empty.hasWorkingSets)
+
+        val withSet = empty.copy(
+            items = listOf(
+                item(1, planned = 3, skipped = false).copy(
+                    sets = listOf(
+                        WorkSetUi(
+                            id = 10,
+                            weightKg = 40.0,
+                            reps = 8,
+                            rir = null,
+                            isWarmup = false,
+                            setNumber = 1,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(withSet.hasWorkingSets)
+    }
+
+    @Test
+    fun `вычитание отдыха не уходит ниже нуля`() {
+        assertEquals(30, restAfterSubtract(60, 30))
+        assertEquals(0, restAfterSubtract(30, 30))
+        assertEquals(0, restAfterSubtract(10, 30))
     }
 }

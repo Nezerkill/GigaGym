@@ -49,7 +49,9 @@ class ExerciseDetailViewModel(
         repository.observePainMarksFor(exerciseId),
     ) { exercise, sessions, painEntities ->
         val relevant = sessions
-            .filter { session -> session.sets.any { it.exerciseId == exerciseId } }
+            .filter { session ->
+                session.session.finishedAt != null && session.sets.any { it.exerciseId == exerciseId }
+            }
             .map {
                 HistoryMapper.toDomain(
                     it,
@@ -93,8 +95,9 @@ class ExerciseDetailViewModel(
 
     fun saveCapturedPhoto(file: File, target: PhotoTarget) {
         viewModelScope.launch {
-            val path = withContext(Dispatchers.IO) { photos.saveFromFile(file) } ?: return@launch
-            applyPhoto(path, target)
+            val path = withContext(Dispatchers.IO) { photos.saveFromFile(file) }
+            if (path != null) applyPhoto(path, target)
+            // Временный файл камеры удаляем и при неудачном сохранении.
             withContext(Dispatchers.IO) { file.delete() }
         }
     }

@@ -136,6 +136,22 @@ class MetricsTest {
     }
 
     @Test
+    fun `рекорд упражнения игнорирует подходы без повторов`() {
+        val history = listOf(
+            session(
+                "2025-12-02",
+                WorkSet(100.0, 0, RirLevel.WITH_RESERVE),
+                WorkSet(50.0, 5, RirLevel.CLOSE),
+            ),
+        )
+
+        val record = Metrics.exerciseRecord(7, history)!!
+
+        assertEquals(50.0, record.bestWeightKg, 0.001)
+        assertEquals(5, record.bestReps)
+    }
+
+    @Test
     fun `упражнение на время не создаёт рекорд в килограммах`() {
         val history = listOf(session("2025-12-02", WorkSet(0.0, 60, RirLevel.WITH_RESERVE)))
 

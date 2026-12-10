@@ -22,3 +22,18 @@ MVP + основные экраны версии 1: расписание, зап
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## Инструменты для субагентов
+
+- **Android-эмулятор есть на системе** и им можно пользоваться для проверки UI,
+  скриншотов и instrumented-сценариев:
+  `/home/nezerkill/android-sdk/emulator/emulator`, доступный AVD — `schet`,
+  `adb` уже в `PATH`. Пример запуска:
+  `/home/nezerkill/android-sdk/emulator/emulator -avd schet`.
+  Android SDK подключён через `local.properties` (`sdk.dir=/home/nezerkill/android-sdk`).
+- **Браузерный MCP** (`browser`, Playwright) подключён в `opencode.json`
+  проекта: можно открывать документацию, GitHub и веб-страницы. Figma MCP в
+  проекте отключён из-за лимита запросов на бесплатном плане.
+- Эмулятор и браузер стоит использовать для проверки находок, которые нельзя
+  подтвердить статическим чтением кода (краши Compose, process death,
+  edge-to-edge, доступность).

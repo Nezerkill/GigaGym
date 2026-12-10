@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -266,6 +267,14 @@ class GoalReminderReceiver : BroadcastReceiver() {
     }
 }
 
+/**
+ * Пауза действует до дня [pausedUntilEpochDay] не включительно: в сам этот день
+ * напоминания уже возобновляются. Иначе «пауза на N дней» длилась бы N+1 день.
+ * `0` означает, что паузы нет.
+ */
+internal fun isReminderPauseActive(pausedUntilEpochDay: Long, todayEpochDay: Long): Boolean =
+    pausedUntilEpochDay > todayEpochDay
+
 class ReminderScheduler(
     private val context: Context,
     private val settings: AppSettings,
@@ -278,7 +287,7 @@ class ReminderScheduler(
         if (!state.remindersEnabled) return
         if (state.reminderDays.isEmpty()) return
         val today = LocalDate.now().toEpochDay()
-        if (state.remindersPausedUntilEpochDay >= today) return
+        if (isReminderPauseActive(state.remindersPausedUntilEpochDay, today)) return
         scheduleNextTraining()
     }
 
@@ -298,7 +307,12 @@ class ReminderScheduler(
         }
         val whenToFire = target ?: return
         val millis = whenToFire.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, trainingIntent())
+        val intent = trainingIntent()
+        if (!ExactAlarms.isGranted(context)) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
+        } else {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
+        }
     }
 
     fun cancelTraining() {
@@ -312,15 +326,31 @@ class ReminderScheduler(
         reschedule()
     }
 
-    /** Отложенный сигнал об окончании отдыха: работает, даже если экран погас. */
+    /**
+     * Настройки сигналов отдыха из общих настроек приложения: вибрация и
+     * уведомления отдыха. Читаются в момент показа, поэтому переключатель
+     * действует сразу, без пересоздания сервисов.
+     */
+    fun restAlertPreferences(): RestAlertPreferences = settings.current.let {
+        RestAlertPreferences(
+            vibrationEnabled = it.vibrationEnabled,
+            notificationEnabled = it.restNotificationEnabled,
+        )
+    }
+
+    /**
+     * Отложенный сигнал об окончании отдыха: работает, даже если экран погас.
+     * Дедлайн считается по монотонным часам, как и таймер отдыха, поэтому
+     * перевод времени или часового пояса не сдвигает сигнал.
+     */
     fun scheduleRest(seconds: Int, exerciseName: String) {
         if (seconds <= 0) return
-        val trigger = System.currentTimeMillis() + seconds * 1000L
+        val trigger = SystemClock.elapsedRealtime() + seconds * 1000L
         val intent = restIntent(exerciseName)
         if (!ExactAlarms.isGranted(context)) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, intent)
         } else {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, intent)
         }
     }
 
@@ -395,8 +425,12 @@ class RestTimerReceiver : BroadcastReceiver() {
         when (action) {
             ReminderScheduler.ACTION_REST_SKIP -> app.container.restTimer.skip()
             ReminderScheduler.ACTION_REST -> {
-                // Сброс состояния не зависит от права на уведомления.
-                if (NotificationChannels.canPost(context)) {
+                // Сначала сбрасываем состояние: finalize всегда снимает
+                // уведомление-отсчёт, даже без права на уведомления. Финальное
+                // уведомление постим после, иначе оно тут же было бы удалено.
+                app.container.restTimer.onAlarmFired()
+                val alerts = app.container.reminders.restAlertPreferences()
+                if (alerts.shouldPostNotification(NotificationChannels.canPost(context))) {
                     val exercise = intent.getStringExtra(ReminderScheduler.EXTRA_EXERCISE).orEmpty()
                     val text = if (exercise.isBlank()) "Можно начинать следующий подход" else "Пора вернуться: $exercise"
                     // Тот же id, что у отсчёта: финишное уведомление заменяет его.
@@ -407,11 +441,12 @@ class RestTimerReceiver : BroadcastReceiver() {
                             .setContentTitle("Отдых закончился")
                             .setContentText(text)
                             .setContentIntent(openAppIntent(context))
+                            // Выключенная вибрация гасит и звук канала: сигнал остаётся визуальным.
+                            .setSilent(!alerts.vibrationEnabled)
                             .setAutoCancel(true)
                             .build(),
                     )
                 }
-                app.container.restTimer.onAlarmFired()
             }
         }
     }
@@ -436,7 +471,12 @@ class RestTimerController(
 
     @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
     override fun showCountdown(remaining: Int, total: Int, exerciseName: String?) {
-        if (!NotificationChannels.canPost(context)) return
+        val alerts = scheduler.restAlertPreferences()
+        if (!alerts.shouldPostNotification(NotificationChannels.canPost(context))) {
+            // Настройку могли выключить посреди отдыха: убираем оставшийся отсчёт.
+            hideCountdown()
+            return
+        }
         val text = exerciseName?.takeIf { it.isNotBlank() } ?: "Следующий подход"
         val skipIntent = PendingIntent.getBroadcast(
             context,
@@ -453,6 +493,7 @@ class RestTimerController(
                 .setContentIntent(openAppIntent(context))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setSilent(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
                 .setUsesChronometer(true)

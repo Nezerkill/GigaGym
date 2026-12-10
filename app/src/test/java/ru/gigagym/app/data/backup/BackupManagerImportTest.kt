@@ -25,6 +25,9 @@ import ru.gigagym.app.data.db.entity.GoalTestEntity
 import ru.gigagym.app.data.media.PhotoStore
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.model.ThemeMode
+import ru.gigagym.app.data.settings.SettingsState
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -141,7 +144,7 @@ class BackupManagerImportTest {
         assertTrue(db.exerciseDao().allOnce().single().distanceCapable)
 
         val exported = manager.exportPayload()
-        assertEquals(5, exported.schema)
+        assertEquals(BackupManager.SCHEMA_VERSION, exported.schema)
         assertEquals(10L, exported.goals.single().id)
         assertEquals(20L, exported.goalCriteria.single().id)
         assertEquals(40L, exported.goalTests.single().id)
@@ -149,6 +152,34 @@ class BackupManagerImportTest {
         assertEquals(30L, exported.bodyMeasurements.single().id)
         assertEquals(90, exported.sets.single().durationSeconds)
         assertTrue(exported.exercises.single().distanceCapable)
+    }
+
+    @Test
+    fun settingsSurviveExportAndImportAndLegacyBackupLeavesThemUnset() = runBlocking {
+        val saved = SettingsState(
+            themeMode = ThemeMode.DARK,
+            vibrationEnabled = false,
+            restNotificationEnabled = false,
+            reminderHour = 7,
+            reminderDays = setOf(1, 3),
+            plateWeightsKg = setOf(20.0, 10.0),
+        )
+        db.exerciseDao().insertAll(listOf(oldExerciseEntity()))
+
+        val exported = manager.exportPayload(saved)
+        assertEquals(saved, exported.settings)
+
+        val result = manager.importJson(encode(exported))
+
+        assertTrue(result.success)
+        assertEquals(saved, result.settings)
+
+        val legacy = manager.importJson(
+            encode(BackupPayload(schema = 5, exercises = listOf(exerciseDto()))),
+        )
+
+        assertTrue(legacy.success)
+        assertNull(legacy.settings)
     }
 
     @Test
@@ -236,7 +267,7 @@ class BackupManagerImportTest {
         assertEquals(0, rescheduleCalls)
 
         val newer = manager.importJson(
-            encode(BackupPayload(schema = 6, exercises = listOf(exerciseDto()))),
+            encode(BackupPayload(schema = BackupManager.SCHEMA_VERSION + 1, exercises = listOf(exerciseDto()))),
         )
         assertFalse(newer.success)
         assertEquals(listOf(90L), db.goalDao().goalsOnce().map { it.id })
@@ -308,6 +339,56 @@ class BackupManagerImportTest {
 
         assertTrue(result.success)
         assertEquals(listOf(10L), db.goalDao().goalsOnce().map { it.id })
+    }
+
+    @Test
+    fun importDropsPhotoPathsOutsideThePrivatePhotoDirectory() = runBlocking {
+        val outside = File(context.filesDir, "secret.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val payload = BackupPayload(
+            schema = 5,
+            exercises = listOf(
+                exerciseDto().copy(
+                    machinePhotoPath = outside.absolutePath,
+                    techniquePhotoPath = outside.absolutePath,
+                ),
+            ),
+        )
+
+        val result = manager.importJson(encode(payload))
+
+        assertTrue(result.success)
+        val exercise = db.exerciseDao().allOnce().single()
+        assertNull(exercise.machinePhotoPath)
+        assertNull(exercise.techniquePhotoPath)
+        assertTrue(outside.exists())
+    }
+
+    @Test
+    fun importKeepsPhotoPathsInsideThePrivatePhotoDirectory() = runBlocking {
+        val photosDir = File(context.filesDir, "photos").apply { mkdirs() }
+        val inside = File(photosDir, "photo.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val payload = BackupPayload(
+            schema = 5,
+            exercises = listOf(exerciseDto().copy(machinePhotoPath = inside.absolutePath)),
+        )
+
+        val result = manager.importJson(encode(payload))
+
+        assertTrue(result.success)
+        assertEquals(
+            inside.canonicalPath,
+            db.exerciseDao().allOnce().single().machinePhotoPath?.let { File(it).canonicalPath },
+        )
+    }
+
+    @Test
+    fun exportDoesNotReadFilesOutsideThePrivatePhotoDirectory() = runBlocking {
+        val outside = File(context.filesDir, "secret.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        db.exerciseDao().insertAll(listOf(oldExerciseEntity().copy(machinePhotoPath = outside.absolutePath)))
+
+        val exported = manager.exportPayload()
+
+        assertNull(exported.exercises.single().machinePhotoBase64)
     }
 
     private fun encode(payload: BackupPayload): String =

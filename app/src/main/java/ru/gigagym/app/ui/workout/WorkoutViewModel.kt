@@ -3,6 +3,7 @@ package ru.gigagym.app.ui.workout
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,8 @@ data class WorkoutUiState(
 ) {
     val hasSession: Boolean get() = sessionId != null
     val totalWorkingSets: Int get() = items.sumOf { it.workingSets.size }
+    /** Есть ли что сохранить в историю: пустая тренировка репозиторием удаляется. */
+    val hasWorkingSets: Boolean get() = totalWorkingSets > 0
     val plannedSets: Int get() = items.filterNot { it.isSkipped }.sumOf { it.plannedSets }
     val volumeKg: Double get() = items
         .filterNot { it.exercise.isTimed }
@@ -136,7 +139,17 @@ sealed interface WorkoutEvent {
         val weightKg: Double,
         val reps: Int,
     ) : WorkoutEvent
+
+    /** Завершение без рабочих подходов: тренировка ещё активна, решает пользователь. */
+    data object EmptyWorkout : WorkoutEvent
+
+    /** Тренировка без рабочих подходов уже удалена репозиторием. */
+    data object WorkoutDiscarded : WorkoutEvent
 }
+
+/** Остаток отдыха после «−30 с»: не уходит ниже нуля. */
+internal fun restAfterSubtract(remaining: Int, seconds: Int): Int =
+    (remaining - seconds).coerceAtLeast(0)
 
 private data class Core(
     val session: SessionWithData?,
@@ -152,6 +165,8 @@ class WorkoutViewModel(
     private val restTimer: RestTimer,
     private val health: HealthConnectExporter,
     private val workoutNotifier: WorkoutStatusNotifier,
+    /** Application-scope для экспорта после навигации; иначе разовый IO-scope. */
+    private val appScope: CoroutineScope? = null,
 ) : ViewModel() {
 
     private val elapsed = MutableStateFlow(0L)
@@ -214,6 +229,9 @@ class WorkoutViewModel(
 
     /** Таймер отдыха: читает только нижняя панель. */
     val rest: StateFlow<RestTimerState> = restTimer.state
+
+    /** Вибрация конца отдыха уважает настройку из «Настроек». */
+    val vibrationEnabled: Boolean get() = settings.current.vibrationEnabled
 
     init {
         viewModelScope.launch {
@@ -375,6 +393,17 @@ class WorkoutViewModel(
         restTimer.add(seconds)
     }
 
+    /** «−30 с»: отдых не уходит в минус; если времени меньше, отдых завершается. */
+    fun subtractRest(seconds: Int = 30) {
+        val current = rest.value
+        if (!current.isResting) return
+        if (restAfterSubtract(current.remaining, seconds) == 0) {
+            restTimer.skip()
+        } else {
+            restTimer.add(-seconds)
+        }
+    }
+
     fun replaceExercise(sessionExerciseId: Long, newExerciseId: Long, forever: Boolean = false) {
         viewModelScope.launch {
             val item = state.value.items.firstOrNull { it.sessionExerciseId == sessionExerciseId }
@@ -383,11 +412,14 @@ class WorkoutViewModel(
                 return@launch
             }
             val sessionId = state.value.sessionId
-            repository.replaceExerciseForToday(sessionExerciseId, newExerciseId)
+            if (!repository.replaceExerciseForToday(sessionExerciseId, newExerciseId)) {
+                _events.tryEmit(WorkoutEvent.Failed("Это упражнение уже есть в тренировке"))
+                return@launch
+            }
             if (forever && sessionId != null && item != null) {
                 val replaced = repository.replaceExerciseForever(sessionId, item.exercise.id, newExerciseId)
                 if (!replaced) {
-                    _events.tryEmit(WorkoutEvent.Failed("Упражнение заменено только на сегодня: день не привязан к шаблону"))
+                    _events.tryEmit(WorkoutEvent.Failed("Упражнение заменено только на сегодня"))
                 }
             }
         }
@@ -421,20 +453,26 @@ class WorkoutViewModel(
         note: String,
         feeling: String,
         onFinished: (Long) -> Unit,
-        onDiscarded: () -> Unit = {},
     ) {
         val sessionId = state.value.sessionId ?: return
+        if (!state.value.hasWorkingSets) {
+            // Не удаляем молча: экран объяснит и предложит выйти или продолжить.
+            _events.tryEmit(WorkoutEvent.EmptyWorkout)
+            return
+        }
         viewModelScope.launch {
             restTimer.skip()
             workoutNotifier.hide()
             if (repository.finishSession(sessionId, note, feeling)) {
                 if (settings.current.healthAutoExport) {
-                    launch(Dispatchers.IO) { health.exportIfGranted() }
+                    // Экран закроется сразу после onFinished: экспорт не должен
+                    // отменяться вместе с viewModelScope.
+                    (appScope ?: CoroutineScope(Dispatchers.IO)).launch { health.exportIfGranted() }
                 }
                 onFinished(sessionId)
             } else {
-                // Пустая тренировка удалена и не попала в историю.
-                onDiscarded()
+                // Пустая тренировка удалена и не попала в историю: сообщим об этом.
+                _events.tryEmit(WorkoutEvent.WorkoutDiscarded)
             }
         }
     }
@@ -467,12 +505,16 @@ class WorkoutViewModel(
             return WorkoutUiState(loading = false)
         }
         val exerciseById = c.exercises.associateBy { it.id }
-        // Стартовые веса из программы: нужны, пока по упражнению нет истории.
-        val startWeights = c.templates
+        // Данные программы: стартовый вес и отдых элемента шаблона важнее
+        // значений упражнения по умолчанию.
+        val templateItems = c.templates
             .firstOrNull { it.template.id == session.session.templateId }
             ?.sortedItems
             .orEmpty()
-            .associate { it.exerciseId to it.startWeightKg }
+        val startWeights = templateItems.associate { it.exerciseId to it.startWeightKg }
+        val templateRests = templateItems.mapNotNull { item ->
+            item.restSeconds?.let { item.exerciseId to it }
+        }.toMap()
         // «Прошлый раз» — только завершённые тренировки, без текущей сессии.
         val previousSessions = c.sessions.filter {
             it.session.id != session.session.id && it.session.finishedAt != null
@@ -493,8 +535,15 @@ class WorkoutViewModel(
                 isTimed = exercise.isTimed,
                 progression = exercise.progression,
             )
+            // Подход принадлежит конкретному элементу тренировки. Старые записи
+            // без sessionExerciseId относим по exerciseId.
             val sets = session.sets
-                .filter { it.exerciseId == exercise.id && it.isCompleted }
+                .filter {
+                    it.isCompleted && (
+                        it.sessionExerciseId == item.id ||
+                            (it.sessionExerciseId == null && it.exerciseId == exercise.id)
+                        )
+                }
                 .sortedWith(compareBy({ it.isWarmup }, { it.setNumber }, { it.id }))
                 .map {
                     WorkSetUi.fromEntity(it, timed = exercise.isTimed)
@@ -523,7 +572,7 @@ class WorkoutViewModel(
                 ),
                 lastSummary = historyForExercise.firstOrNull()
                     ?.let { HistoryMapper.summary(it.sets) },
-                restSeconds = exercise.restSeconds,
+                restSeconds = templateRests[exercise.id] ?: exercise.restSeconds,
                 replacedFromName = item.replacedFromExerciseId?.let { exerciseById[it]?.name },
                 startWeightKg = startWeights[exercise.id],
                 supersetGroup = item.supersetGroup,

@@ -1,5 +1,6 @@
 package ru.gigagym.app.ui.onboarding
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -68,24 +71,28 @@ fun OnboardingScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     // Новый телефон: сразу предлагаем восстановиться из резервной копии,
-    // не доходя до настроек.
+    // не доходя до настроек. Файл читается только после подтверждения.
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
     val importBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    ) { uri -> pendingImport = uri }
+
+    fun restoreBackup(uri: Uri) {
         busy = true
         error = null
         scope.launch {
             runCatching {
-                val text = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)
+                withContext(Dispatchers.IO) {
+                    val text = context.contentResolver.openInputStream(uri)
                         ?.bufferedReader()
                         ?.use { it.readText() }
-                } ?: error("Не удалось прочитать файл")
-                backup.importJson(text)
+                        ?: error("Не удалось прочитать файл")
+                    backup.importJson(text)
+                }
             }.onSuccess { result ->
                 busy = false
                 if (result.success) {
+                    result.settings?.let(settings::applyImported)
                     repository.ensureCatalogSeeded()
                     settings.update { it.copy(onboardingDone = true) }
                     onDone(false)
@@ -191,12 +198,17 @@ fun OnboardingScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(56.dp),
+                            .heightIn(min = 56.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        ) {
                             Text(
                                 Schedule.dayShortName(day),
                                 style = MaterialTheme.typography.labelLarge,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.onPrimary
                                 } else {
@@ -303,5 +315,29 @@ fun OnboardingScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Восстановить из бэкапа?") },
+            text = {
+                Text(
+                    "Импорт заменит все данные на телефоне данными из файла: " +
+                        "тренировки, историю, шаблоны, метрики, цели и настройки.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImport = null
+                        restoreBackup(uri)
+                    },
+                ) { Text("Импортировать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) { Text("Отмена") }
+            },
+        )
     }
 }

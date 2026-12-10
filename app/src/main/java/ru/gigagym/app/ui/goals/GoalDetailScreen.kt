@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +34,7 @@ import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.LineChart
+import ru.gigagym.app.ui.util.DateField
 import java.time.LocalDate
 
 @Composable
@@ -41,6 +44,7 @@ fun GoalDetailScreen(
     onEdit: (Long) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var confirmDelete by remember { mutableStateOf(false) }
     Scaffold(
         topBar = { ScreenTopBar(title = state.goal?.title ?: "Цель", onBack = onBack) },
         containerColor = MaterialTheme.colorScheme.background,
@@ -94,6 +98,11 @@ fun GoalDetailScreen(
                                 )
                             }
                         }
+                        QuietButton(
+                            text = "Удалить цель",
+                            onClick = { confirmDelete = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -106,6 +115,25 @@ fun GoalDetailScreen(
                 }
             }
         }
+        if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("Удалить цель?") },
+                text = { Text("Цель, её критерии, ручные тесты и история статусов будут удалены безвозвратно.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmDelete = false
+                            viewModel.delete()
+                            onBack()
+                        },
+                    ) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }) { Text("Отмена") }
+                },
+            )
+        }
     }
 }
 
@@ -115,7 +143,7 @@ private fun CriterionCard(
     recordTest: (Long, Long, Double, String, String, String) -> Unit,
 ) {
     var showForm by remember(item.criterion.id) { mutableStateOf(false) }
-    var date by remember(item.criterion.id) { mutableStateOf(LocalDate.now().toString()) }
+    var date by remember(item.criterion.id) { mutableStateOf(LocalDate.now()) }
     var value by remember(item.criterion.id) { mutableStateOf("") }
     var comment by remember(item.criterion.id) { mutableStateOf("") }
     var feeling by remember(item.criterion.id) { mutableStateOf("") }
@@ -166,12 +194,10 @@ private fun CriterionCard(
                     tonal = !showForm,
                 )
                 if (showForm) {
-                    OutlinedTextField(
-                        value = date,
-                        onValueChange = { date = it; error = null },
-                        label = { Text("Дата (ГГГГ-ММ-ДД)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
+                    DateField(
+                        label = "Дата",
+                        date = date,
+                        onChange = { date = it; error = null },
                     )
                     OutlinedTextField(
                         value = value,
@@ -203,12 +229,11 @@ private fun CriterionCard(
                     BigButton(
                         text = "Сохранить тест",
                         onClick = {
-                            val parsedDate = runCatching { LocalDate.parse(date).toEpochDay() }.getOrNull()
                             val parsedValue = value.replace(',', '.').toDoubleOrNull()
-                            if (parsedDate == null || parsedValue == null || !parsedValue.isFinite()) {
-                                error = "Введите корректную дату и числовой результат."
+                            if (parsedValue == null || !parsedValue.isFinite()) {
+                                error = "Введите числовой результат."
                             } else {
-                                recordTest(item.criterion.id, parsedDate, parsedValue, comment, feeling, pain)
+                                recordTest(item.criterion.id, date.toEpochDay(), parsedValue, comment, feeling, pain)
                                 value = ""
                                 comment = ""
                                 feeling = ""

@@ -82,7 +82,7 @@ object Metrics {
     ): ExerciseRecord? {
         if (isTimed) return null
         val all = history.flatMap { session ->
-            session.workingSets.filter { it.isRepSet() }.map { it to session.date }
+            session.workingSets.filter { it.isRepSet() && it.reps > 0 }.map { it to session.date }
         }
         if (all.isEmpty()) return null
         val bestWeight = all.maxByOrNull { it.first.weightKg }!!

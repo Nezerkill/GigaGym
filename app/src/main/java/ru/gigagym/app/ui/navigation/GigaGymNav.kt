@@ -107,6 +107,7 @@ fun GigaGymNav(
     openGoalId: Long? = null,
     onStartTemplateConsumed: () -> Unit = {},
     onOpenGoalConsumed: () -> Unit = {},
+    onOpenWorkoutConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -120,6 +121,9 @@ fun GigaGymNav(
         if (openWorkout && container.settings.current.onboardingDone) {
             navController.navigate(Routes.WORKOUT) { launchSingleTop = true }
         }
+        // Поглощаем запрос: иначе он остаётся true и срабатывает снова при
+        // каждом пересоздании композиции.
+        if (openWorkout) onOpenWorkoutConsumed()
     }
 
     // Кнопка «Начать тренировку» в виджете: создаёт сессию, если активной нет,
@@ -204,7 +208,13 @@ fun GigaGymNav(
             composable(Routes.TODAY) {
                 val viewModel: TodayViewModel = viewModel(
                     factory = appViewModelFactory {
-                        TodayViewModel(container.repository, container.settings, container.health)
+                        TodayViewModel(
+                            container.repository,
+                            container.settings,
+                            container.health,
+                            container.restTimer,
+                            container.workoutNotifier,
+                        )
                     },
                 )
                 TodayScreen(

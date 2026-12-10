@@ -24,9 +24,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        openWorkout.value = takeOpenWorkout(intent)
-        openStartTemplateId.value = takeStartTemplate(intent)
-        openGoalId.value = takeGoalId(intent)
+        // После смерти процесса система заново отдаёт исходный Intent, поэтому
+        // extra виджета/ярлыка применяем только при первом создании.
+        // При пересоздании (смена шрифта, локали, восстановление задачи) они
+        // уже были обработаны и не должны открывать экран снова. Читаем и
+        // удаляем их всегда, чтобы они не остались в Intent.
+        val open = takeOpenWorkout(intent)
+        val startTemplateId = takeStartTemplate(intent)
+        val goalId = takeGoalId(intent)
+        if (savedInstanceState == null) {
+            openWorkout.value = open
+            openStartTemplateId.value = startTemplateId
+            openGoalId.value = goalId
+        }
         val container = (application as GigaGymApp).container
         // Подписываемся только на тему: иначе любое изменение настроек
         // (напоминания, разгрузка) рекомпозировало всё дерево приложения.
@@ -49,6 +59,7 @@ class MainActivity : ComponentActivity() {
                         openGoalId = openGoalId.value,
                         onStartTemplateConsumed = { openStartTemplateId.value = null },
                         onOpenGoalConsumed = { openGoalId.value = null },
+                        onOpenWorkoutConsumed = { openWorkout.value = false },
                     )
                 }
             }
@@ -71,18 +82,17 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Читает extra виджета и сразу удаляет его из интента: иначе при
-     * пересоздании активити (process death, смена density/locale) сессия
-     * создавалась бы заново без ведома пользователя.
-     */
-    /**
      * Открыть тренировку: по extra виджета или по ярлыку «Начать тренировку».
-     * Action снимается, чтобы пересоздание активити не открывало экран снова.
+     * Extra и action снимаются после чтения, чтобы повторная доставка того же
+     * Intent не открывала экран снова.
      */
     private fun takeOpenWorkout(intent: Intent?): Boolean {
-        val byAction = intent?.action == ACTION_START_WORKOUT
-        if (byAction) intent?.action = null
-        return byAction || intent?.getBooleanExtra(EXTRA_OPEN_WORKOUT, false) == true
+        if (intent == null) return false
+        val byAction = intent.action == ACTION_START_WORKOUT
+        if (byAction) intent.action = null
+        val byExtra = intent.getBooleanExtra(EXTRA_OPEN_WORKOUT, false)
+        intent.removeExtra(EXTRA_OPEN_WORKOUT)
+        return byAction || byExtra
     }
 
     private fun takeStartTemplate(intent: Intent?): Long? {

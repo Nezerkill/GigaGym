@@ -45,6 +45,34 @@ object NoRestTimerStore : RestTimerStore {
     override fun clear() = Unit
 }
 
+/** Настройки сигналов отдыха; значения по умолчанию сохраняют прежнее поведение. */
+data class RestAlertPreferences(
+    val vibrationEnabled: Boolean = true,
+    val notificationEnabled: Boolean = true,
+)
+
+/** Уведомление отдыха показываем, только если оно включено и системе разрешено его постить. */
+fun RestAlertPreferences.shouldPostNotification(canPost: Boolean): Boolean =
+    notificationEnabled && canPost
+
+/** Что делать в приложении, если системное уведомление отдыха не покажется. */
+enum class RestFallback { NONE, VIBRATE, TONE, SNACKBAR }
+
+/**
+ * Без права на уведомления (или при выключенных уведомлениях отдыха) сигнал
+ * дублируется в приложении: вибрация по настройке, звук как последний резерв.
+ */
+fun restFallback(
+    notificationEnabled: Boolean,
+    canPostNotification: Boolean,
+    vibrationEnabled: Boolean,
+): RestFallback = when {
+    notificationEnabled && canPostNotification -> RestFallback.NONE
+    vibrationEnabled -> RestFallback.VIBRATE
+    !canPostNotification -> RestFallback.TONE
+    else -> RestFallback.SNACKBAR
+}
+
 /** Побочные эффекты таймера отдыха: будильник и уведомление-отсчёт. */
 interface RestTimerHost {
     fun scheduleAlarm(seconds: Int, exerciseName: String)
@@ -230,6 +258,10 @@ class RestTimer(
         deadlineMs = null
         _state.value = RestTimerState()
         store.clear()
+        // Отсчёт снимаем всегда, даже без права на уведомления и когда
+        // состояние уже пусто (после смерти процесса уведомление могло
+        // остаться висеть).
+        host.hideCountdown()
         if (wasResting) _finished.tryEmit(Unit)
     }
 }

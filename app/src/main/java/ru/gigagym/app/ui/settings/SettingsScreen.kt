@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +83,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     var editWeeks by remember { mutableStateOf(false) }
     var editPlates by remember { mutableStateOf(false) }
     var editTime by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    // 0 — нет диалога, 1 — первое подтверждение, 2 — окончательное.
+    var resetStep by remember { mutableStateOf(0) }
+    var showLicenses by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbar.showSnackbar(it) }
@@ -123,7 +129,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
 
     val importJson = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let(viewModel::importJson) }
+    ) { uri -> pendingImport = uri }
 
     val healthPermissions = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
@@ -163,6 +169,20 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (update is UpdateState.Available ||
+                update is UpdateState.Downloading ||
+                update is UpdateState.ReadyToInstall
+            ) {
+                item {
+                    UpdateBanner(
+                        state = update,
+                        onDownload = viewModel::downloadUpdate,
+                        onCancel = viewModel::cancelUpdateDownload,
+                        onInstall = viewModel::installUpdate,
+                    )
+                }
+            }
+
             item { SectionTitle("Оформление") }
             item {
                 AppCard {
@@ -193,6 +213,18 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         subtitle = "Пока идёт тренировка",
                         checked = state.keepScreenOn,
                         onCheckedChange = viewModel::setKeepScreenOn,
+                    )
+                    SwitchRow(
+                        title = "Вибрация в отдыхе",
+                        subtitle = "Короткий сигнал в конце отдыха",
+                        checked = state.vibrationEnabled,
+                        onCheckedChange = viewModel::setVibrationEnabled,
+                    )
+                    SwitchRow(
+                        title = "Уведомление отдыха",
+                        subtitle = "Отсчёт и сигнал, когда отдых закончился",
+                        checked = state.restNotificationEnabled,
+                        onCheckedChange = viewModel::setRestNotificationEnabled,
                     )
                     Spacer(Modifier.height(4.dp))
                     ValueRow(
@@ -253,9 +285,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp),
+                                    .heightIn(min = 48.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                ) {
                                     Text(
                                         Schedule.dayShortName(day),
                                         style = MaterialTheme.typography.labelLarge,
@@ -270,7 +305,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         value = Dates.clock(state.reminderHour, state.reminderMinute),
                         onClick = { editTime = true },
                     )
-                    val paused = state.remindersPausedUntilEpochDay >= LocalDate.now().toEpochDay()
+                    val paused = state.remindersPausedUntilEpochDay > LocalDate.now().toEpochDay()
                     if (paused) {
                         Text(
                             "Пауза до ${Dates.shortWithYear(LocalDate.ofEpochDay(state.remindersPausedUntilEpochDay))}",
@@ -363,9 +398,24 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Импорт заменяет всё содержимое базы. Сначала сделай экспорт, если не уверен.",
+                        "Импорт заменяет всё содержимое базы, включая настройки из файла. " +
+                            "Сначала сделай экспорт, если не уверен.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    QuietButton(
+                        text = "Удалить все данные",
+                        onClick = { resetStep = 1 },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Удалит дневник, историю, цели, метрики и свои упражнения. " +
+                            "Встроенный каталог и стартовая программа восстановятся автоматически.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -387,8 +437,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
 
                         health.availability == HealthAvailability.AVAILABLE -> {
                             Text(
-                                "Health Connect доступен. GigaGym только записывает данные " +
-                                    "и ничего не читает.",
+                                "Health Connect доступен. GigaGym записывает завершённые " +
+                                    "тренировки и вес тела. Сон, шаги, пульс покоя и вес " +
+                                    "читаются из Health Connect по кнопке импорта ниже.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -426,7 +477,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             TextAction(
-                                "Импортировать сон, шаги и вес",
+                                "Импортировать сон, шаги, пульс и вес",
                                 onClick = {
                                     healthReadPermissions.launch(viewModel.healthReadPermissions)
                                 },
@@ -441,8 +492,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Выгружаются только завершённые тренировки и замеры веса. " +
-                                    "Повторная выгрузка обновляет те же записи.",
+                                "Выгружаются только завершённые тренировки и замеры веса; " +
+                                    "повторная выгрузка обновляет те же записи. Импорт чтения " +
+                                    "запускается вручную.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -508,6 +560,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                             }
                         },
                     )
+                    Spacer(Modifier.height(8.dp))
+                    TextAction(
+                        text = "Исходный код на GitHub",
+                        onClick = { openLink(context, GITHUB_URL, viewModel) },
+                    )
+                    TextAction(
+                        text = "Сообщить о проблеме",
+                        onClick = { openLink(context, "$GITHUB_URL/issues", viewModel) },
+                    )
+                    TextAction(text = "Лицензии", onClick = { showLicenses = true })
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Единицы: килограммы, секунды, километры.",
@@ -577,6 +639,155 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                 viewModel.setReminderTime(hour, minute)
             },
         )
+    }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Импортировать бэкап?") },
+            text = {
+                Text(
+                    "Импорт заменит все данные: тренировки, историю подходов, шаблоны, " +
+                        "метрики, цели и настройки из файла. Текущие данные будут удалены.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImport = null
+                        viewModel.importJson(uri)
+                    },
+                ) { Text("Импортировать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (resetStep == 1) {
+        AlertDialog(
+            onDismissRequest = { resetStep = 0 },
+            title = { Text("Удалить все данные?") },
+            text = {
+                Text(
+                    "Будут удалены все тренировки и подходы, шаблоны, вес, кардио, " +
+                        "обхваты, цели с критериями и тестами, метки боли, свои упражнения " +
+                        "и их фото. Встроенный каталог и стартовая программа восстановятся, " +
+                        "отсчёт программы начнётся с сегодня. Настройки приложения " +
+                        "(тема, напоминания) останутся.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { resetStep = 2 }) { Text("Продолжить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetStep = 0 }) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (resetStep == 2) {
+        AlertDialog(
+            onDismissRequest = { resetStep = 0 },
+            title = { Text("Точно удалить?") },
+            text = {
+                Text(
+                    "Это действие нельзя отменить. Сначала сделай экспорт JSON, " +
+                        "если хочешь сохранить данные.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        resetStep = 0
+                        viewModel.resetAllData()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) { Text("Удалить навсегда") }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetStep = 0 }) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (showLicenses) {
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            title = { Text("Лицензии") },
+            text = {
+                Column {
+                    Text("GigaGym — MIT License, © 2026 Nezerkill.")
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Иллюстрации упражнений — Free Exercise DB " +
+                            "(Unlicense, public domain).",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Пути карты мышц — MuscleMap, MIT License, " +
+                            "© 2026 Melih Colpan.",
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }) { Text("Закрыть") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun UpdateBanner(
+    state: UpdateState,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    val title = when (state) {
+        is UpdateState.Available -> "Доступно обновление ${state.release.versionName}"
+        is UpdateState.Downloading -> "Скачивается ${state.release.versionName}…"
+        is UpdateState.ReadyToInstall -> "Версия ${state.release.versionName} готова к установке"
+        else -> return
+    }
+    AppCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Обновление из GitHub Releases.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        Spacer(Modifier.height(8.dp))
+        when (state) {
+            is UpdateState.Available -> BigButton(
+                text = "Скачать",
+                onClick = onDownload,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            is UpdateState.Downloading -> QuietButton(
+                text = "Отменить",
+                onClick = onCancel,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            is UpdateState.ReadyToInstall -> BigButton(
+                text = "Установить",
+                onClick = onInstall,
+                modifier = Modifier.fillMaxWidth(),
+                tonal = true,
+            )
+
+            else -> Unit
+        }
     }
 }
 
@@ -711,6 +922,15 @@ private fun downloadProgressText(bytes: Long, totalBytes: Long?): String =
 
 private fun megabytes(bytes: Long): String =
     String.format(Locale.ROOT, "%.1f МБ", bytes / (1024.0 * 1024.0))
+
+private const val GITHUB_URL = "https://github.com/Nezerkill/GigaGym"
+
+private fun openLink(context: Context, url: String, viewModel: SettingsViewModel) {
+    val opened = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }.isSuccess
+    if (!opened) viewModel.notify("Не удалось открыть ссылку")
+}
 
 private fun openHealthConnectStore(context: Context, viewModel: SettingsViewModel) {
     val packageId = "com.google.android.apps.healthdata"

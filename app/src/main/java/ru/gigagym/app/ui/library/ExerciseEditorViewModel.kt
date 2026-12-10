@@ -208,7 +208,10 @@ class ExerciseEditorViewModel(
         _state.update { it.copy(saving = true, validationError = null, exercise = candidate) }
 
         viewModelScope.launch {
-            val id = runCatching { repository.upsertExercise(candidate) }.getOrNull()
+            val savedId = runCatching { repository.upsertExercise(candidate) }.getOrNull()
+            // @Upsert при UPDATE может вернуть -1: для существующего упражнения
+            // валиден его собственный id.
+            val id = savedId?.takeIf { it > 0 } ?: candidate.id.takeIf { it > 0 }
             if (id == null) {
                 _state.update {
                     it.copy(

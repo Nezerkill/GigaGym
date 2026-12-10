@@ -21,10 +21,48 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
-import kotlin.math.min
+
+/** Сводка по точкам графика: границы, последнее значение и число точек. */
+internal data class ChartSummary(
+    val min: Float,
+    val max: Float,
+    val last: Float,
+    val count: Int,
+)
+
+internal fun chartSummary(points: List<Float>): ChartSummary? {
+    val finite = points.filter { it.isFinite() }
+    if (finite.isEmpty()) return null
+    return ChartSummary(
+        min = finite.min(),
+        max = finite.max(),
+        last = finite.last(),
+        count = finite.size,
+    )
+}
+
+/** Текст для TalkBack: диапазон дат (если есть) и ключевые значения. */
+internal fun describeChart(points: List<Float>, labels: List<String> = emptyList()): String? {
+    val summary = chartSummary(points) ?: return null
+    val range = when {
+        labels.size >= 2 -> " с ${labels.first()} по ${labels.last()}"
+        labels.size == 1 -> " ${labels.first()}"
+        else -> ""
+    }
+    return "График$range: точек ${summary.count}, минимум ${formatShort(summary.min)}, " +
+        "максимум ${formatShort(summary.max)}, последнее ${formatShort(summary.last)}"
+}
+
+/** Подписи по краям оси X: первая и последняя; для одной точки — только она. */
+internal fun edgeLabels(labels: List<String>): Pair<String?, String?> = when {
+    labels.isEmpty() -> null to null
+    labels.size == 1 -> labels.first() to null
+    else -> labels.first() to labels.last()
+}
 
 /**
- * Простой график по точкам без внешних библиотек: линия, точки, подписи минимума и максимума.
+ * Простой график по точкам без внешних библиотек: линия, точки, подписи минимума,
+ * максимума и последнего значения, описание для TalkBack.
  */
 @Composable
 fun LineChart(
@@ -35,6 +73,8 @@ fun LineChart(
     fillColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
     markers: List<Boolean> = emptyList(),
     chartDescription: String? = null,
+    /** Подписи точек по времени, старые → новые: показываются первая и последняя. */
+    xLabels: List<String> = emptyList(),
 ) {
     if (points.size < 2) {
         Box(modifier = modifier.fillMaxWidth().height(height)) {
@@ -47,16 +87,34 @@ fun LineChart(
         }
         return
     }
-    val minValue = remember(points) { points.min() }
-    val maxValue = remember(points) { points.max() }
+    val summary = remember(points) { chartSummary(points) }
+    if (summary == null) {
+        Box(modifier = modifier.fillMaxWidth().height(height)) {
+            Text(
+                "Нет числовых значений для графика",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp),
+            )
+        }
+        return
+    }
+    val minValue = summary.min
+    val maxValue = summary.max
+    val lastValue = summary.last
     val range = max(0.5f, maxValue - minValue)
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val markerColor = MaterialTheme.colorScheme.error
     val hasMarkers = markers.size == points.size && markers.any { it }
+    val description = remember(points, xLabels, chartDescription) {
+        chartDescription?.takeIf { it.isNotBlank() } ?: describeChart(points, xLabels).orEmpty()
+    }
+    val edges = remember(xLabels) { edgeLabels(xLabels) }
+    val (firstLabel, lastLabel) = edges
     Canvas(
-        modifier = modifier.fillMaxWidth().height(height).then(
-            chartDescription?.let { Modifier.semantics { contentDescription = it } } ?: Modifier,
-        ),
+        modifier = modifier.fillMaxWidth().height(height).semantics {
+            contentDescription = description
+        },
     ) {
         val stepX = size.width / (points.size - 1).toFloat()
         fun y(value: Float): Float {
@@ -91,18 +149,28 @@ fun LineChart(
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        Text(
-            "мин ${formatShort(minValue)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            "макс ${formatShort(maxValue)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    Text(
+        "мин ${formatShort(minValue)} · макс ${formatShort(maxValue)} · последнее ${formatShort(lastValue)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    if (firstLabel != null) {
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+            Text(
+                firstLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            lastLabel?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
     if (hasMarkers) {
         Text(
@@ -121,6 +189,7 @@ fun BarChart(
     modifier: Modifier = Modifier,
     height: Dp = 140.dp,
     barColor: Color = MaterialTheme.colorScheme.primary,
+    chartDescription: String? = null,
 ) {
     if (values.isEmpty() || values.all { it <= 0f }) {
         Box(modifier = modifier.fillMaxWidth().height(height)) {
@@ -134,7 +203,19 @@ fun BarChart(
         return
     }
     val maxValue = remember(values) { values.max().coerceAtLeast(1f) }
-    Canvas(modifier = modifier.fillMaxWidth().height(height)) {
+    val description = remember(values, labels, chartDescription) {
+        chartDescription?.takeIf { it.isNotBlank() } ?: buildString {
+            append("Столбчатый график: столбцов ${values.size}, максимум ${formatShort(maxValue)}")
+            if (labels.size == values.size && labels.isNotEmpty()) {
+                append(", с ${labels.first()} по ${labels.last()}")
+            }
+        }
+    }
+    Canvas(
+        modifier = modifier.fillMaxWidth().height(height).semantics {
+            contentDescription = description
+        },
+    ) {
         val slot = size.width / values.size
         val barWidth = slot * 0.6f
         values.forEachIndexed { index, value ->

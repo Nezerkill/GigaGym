@@ -56,6 +56,12 @@ class AppSettings(context: Context) {
         return runCatching { json.decodeFromString<SettingsState>(raw) }.getOrElse { SettingsState() }
     }
 
+    /**
+     * Атомарно применяет [transform]: блокировка сериализует read-modify-write
+     * state и запись в prefs, иначе параллельные вызовы из IO и UI теряли бы
+     * изменения друг друга.
+     */
+    @Synchronized
     fun update(transform: (SettingsState) -> SettingsState) {
         val next = transform(_state.value)
         prefs.edit().putString(KEY, json.encodeToString(SettingsState.serializer(), next)).apply()
@@ -63,6 +69,14 @@ class AppSettings(context: Context) {
     }
 
     fun set(transform: (SettingsState) -> SettingsState) = update(transform)
+
+    /**
+     * Применяет настройки из импортированного бэкапа, но не возвращает
+     * пользователя в онбординг: этот флаг описывает текущее устройство.
+     */
+    fun applyImported(imported: SettingsState) = update { current ->
+        imported.copy(onboardingDone = current.onboardingDone)
+    }
 
     companion object {
         private const val KEY = "state"

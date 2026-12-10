@@ -4,18 +4,24 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
+import ru.gigagym.app.data.reminder.RestAlertPreferences
+import ru.gigagym.app.data.reminder.RestTimer
+import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.health.HealthSnapshot
 import ru.gigagym.app.data.repo.GymRepository
@@ -44,6 +50,8 @@ data class ActiveSessionUi(
 /** Упражнение сегодняшнего плана: подсказка веса, прошлый результат и прогресс. */
 @Immutable
 data class TodayExerciseUi(
+    /** id элемента шаблона: уникален даже при повторном упражнении. */
+    val itemId: Long,
     val exercise: ExerciseEntity,
     val plannedSets: Int,
     val repMin: Int,
@@ -81,10 +89,33 @@ class TodayViewModel(
     private val repository: GymRepository,
     private val settings: AppSettings,
     private val health: HealthConnectExporter,
+    /** Нужны, чтобы завершение тренировки с этого экрана гасило отдых и уведомление. */
+    private val restTimer: RestTimer? = null,
+    private val workoutNotifier: WorkoutStatusNotifier? = null,
 ) : ViewModel() {
 
     private val _healthSnapshot = MutableStateFlow<HealthSnapshot?>(null)
     val healthSnapshot: StateFlow<HealthSnapshot?> = _healthSnapshot.asStateFlow()
+
+    /** Однократное сообщение об импортированном весе; гасится после показа. */
+    private val _weightNotice = MutableStateFlow<Double?>(null)
+    val weightNotice: StateFlow<Double?> = _weightNotice.asStateFlow()
+
+    /** Настройки сигналов отдыха для экрана «Сегодня». */
+    val restAlerts: StateFlow<RestAlertPreferences> = settings.state
+        .map { RestAlertPreferences(it.vibrationEnabled, it.restNotificationEnabled) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            RestAlertPreferences(
+                vibrationEnabled = settings.current.vibrationEnabled,
+                notificationEnabled = settings.current.restNotificationEnabled,
+            ),
+        )
+
+    /** Окончание отдыха: нужен экрану для сигнала, если уведомление не покажется. */
+    private val emptyRestFinished = MutableSharedFlow<Unit>()
+    val restFinished: SharedFlow<Unit> = restTimer?.finished ?: emptyRestFinished
 
     init {
         refreshHealth()
@@ -92,14 +123,22 @@ class TodayViewModel(
 
     /**
      * Сон, шаги, пульс покоя и вес из Health Connect, если разрешения выданы.
-     * Свежий вес попутно записывается в дневник веса (upsert по дню).
+     * Свежий вес попутно записывается в дневник; сообщение показывается только
+     * при реальном изменении, чтобы автозапуск не спамил.
      */
     fun refreshHealth() {
         viewModelScope.launch(Dispatchers.IO) {
-            if (health.grantedReadPermissions().isEmpty()) return@launch
-            runCatching { health.importLatestWeight() }
+            val granted = runCatching { health.grantedReadPermissions() }.getOrDefault(emptySet())
+            if (granted.isEmpty()) return@launch
+            runCatching { health.importLatestWeightIfChanged() }.getOrNull()
+                ?.let { _weightNotice.value = it }
             _healthSnapshot.value = runCatching { health.snapshot() }.getOrNull()
         }
+    }
+
+    /** Пользователь увидел сообщение о весе. */
+    fun consumeWeightNotice() {
+        _weightNotice.value = null
     }
 
     /** Снимок базовых списков: чтобы не смешивать их в одном combine. */
@@ -171,6 +210,10 @@ class TodayViewModel(
     fun finishActive(note: String, feeling: String, onDone: (Long?) -> Unit) {
         viewModelScope.launch {
             val id = repository.activeSessionOnce()?.session?.id ?: return@launch
+            // Завершение с «Сегодня» должно вести себя так же, как с экрана тренировки:
+            // отдых останавливается, ongoing-уведомление скрывается.
+            restTimer?.skip()
+            workoutNotifier?.hide()
             val kept = repository.finishSession(id, note, feeling)
             if (kept && settings.current.healthAutoExport) {
                 launch(Dispatchers.IO) { health.exportIfGranted() }
@@ -197,7 +240,7 @@ class TodayViewModel(
     }
 
     fun disableDeload() {
-        settings.update { it.copy(deloadEnabled = false) }
+        settings.update { it.copy(deloadEnabled = false, deloadWeekStartEpochDay = 0L) }
     }
 
     private fun build(
@@ -232,7 +275,7 @@ class TodayViewModel(
             enabled = settingsState.deloadEnabled,
         )
         val snoozed = settingsState.deloadSnoozeUntilEpochDay >= now.toEpochDay()
-        val deloadActiveThisWeek =
+        val deloadActiveThisWeek = settingsState.deloadEnabled &&
             settingsState.deloadWeekStartEpochDay == Schedule.weekStart(now).toEpochDay()
         val factor = if (deloadActiveThisWeek) deload.factor else null
         val activeForTemplate = active?.takeIf { it.session.templateId == template?.template?.id }
@@ -242,6 +285,7 @@ class TodayViewModel(
             val historyForExercise = history[exercise.id].orEmpty()
             val plannedSets = if (factor != null) Deload.reducedSets(item.sets) else item.sets
             TodayExerciseUi(
+                itemId = item.id,
                 exercise = exercise,
                 plannedSets = plannedSets,
                 repMin = item.repMin,

@@ -1,8 +1,13 @@
 package ru.gigagym.app.ui.today
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -35,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +59,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.health.HealthSnapshot
+import ru.gigagym.app.data.reminder.NotificationChannels
+import ru.gigagym.app.data.reminder.RestFallback
+import ru.gigagym.app.data.reminder.restFallback
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
@@ -78,6 +87,8 @@ fun TodayScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val healthSnapshot by viewModel.healthSnapshot.collectAsStateWithLifecycle()
+    val restAlerts by viewModel.restAlerts.collectAsStateWithLifecycle()
+    val weightNotice by viewModel.weightNotice.collectAsStateWithLifecycle()
     var showFinish by remember { mutableStateOf(false) }
     var bodySide by remember { mutableStateOf(BodySide.FRONT) }
     var selectedGroup by remember { mutableStateOf<MuscleGroup?>(null) }
@@ -86,7 +97,16 @@ fun TodayScreen(
     val context = LocalContext.current
 
     // Уведомления отдыха приходят и при погашенном экране — без разрешения их не будет.
-    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    "Без разрешения на уведомления сигнал отдыха не сработает в фоне. " +
+                        "Пока приложение открыто, конец отдыха продублируется вибрацией или звуком.",
+                )
+            }
+        }
+    }
     fun startWorkoutWithPermission(templateId: Long?) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -94,6 +114,37 @@ fun TodayScreen(
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         viewModel.startWorkout(templateId, onStartWorkout)
+    }
+
+    // Окончание отдыха: системное уведомление может не показаться (нет права
+    // или уведомления отдыха выключены) — тогда сигналим внутри приложения.
+    LaunchedEffect(restAlerts) {
+        viewModel.restFinished.collect {
+            val fallback = restFallback(
+                notificationEnabled = restAlerts.notificationEnabled,
+                canPostNotification = NotificationChannels.canPost(context),
+                vibrationEnabled = restAlerts.vibrationEnabled,
+            )
+            when (fallback) {
+                RestFallback.NONE -> Unit
+                RestFallback.VIBRATE -> {
+                    vibrateForRest(context)
+                    snackbarHostState.showSnackbar("Отдых закончился")
+                }
+                RestFallback.TONE -> {
+                    playRestTone(context)
+                    snackbarHostState.showSnackbar("Отдых закончился")
+                }
+                RestFallback.SNACKBAR -> snackbarHostState.showSnackbar("Отдых закончился")
+            }
+        }
+    }
+
+    // Автоимпорт веса из Health Connect не должен проходить молча.
+    LaunchedEffect(weightNotice) {
+        val kg = weightNotice ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar("Вес обновлён из Health Connect: ${kg.format()} кг")
+        viewModel.consumeWeightNotice()
     }
 
     // Если приложение вернулось из фона на следующий день — обновляем дату.
@@ -277,7 +328,7 @@ fun TodayScreen(
 
                 item { SectionTitle("Упражнения") }
 
-                items(state.exercises, key = { it.exercise.id }) { item ->
+                items(state.exercises, key = { it.itemId }) { item ->
                     TodayExerciseRow(item) {
                         if (activeId != null) {
                             onResumeWorkout(activeId)
@@ -548,5 +599,29 @@ private fun ReadinessCard(snapshot: HealthSnapshot) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Вибрация конца отдыха, когда системное уведомление показать нельзя. */
+private fun vibrateForRest(context: Context) {
+    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    } ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        vibrator.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
+    } else {
+        @Suppress("DEPRECATION")
+        vibrator.vibrate(400)
+    }
+}
+
+/** Звуковой резерв, если вибрация выключена и уведомление не покажется. */
+private fun playRestTone(context: Context) {
+    runCatching {
+        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
+        RingtoneManager.getRingtone(context, uri)?.play()
     }
 }

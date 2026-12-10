@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,8 +69,9 @@ fun ExerciseDetailScreen(
     val context = LocalContext.current
 
     var photoDialogFor by remember { mutableStateOf<PhotoTarget?>(null) }
-    var pendingCameraTarget by remember { mutableStateOf<PhotoTarget?>(null) }
-    var cameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraTarget by rememberSaveable { mutableStateOf<PhotoTarget?>(null) }
+    var cameraFile by rememberSaveable { mutableStateOf<File?>(null) }
+    var currentPhotoTarget by rememberSaveable { mutableStateOf<PhotoTarget?>(null) }
     var confirmArchive by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -81,8 +83,11 @@ fun ExerciseDetailScreen(
         val file = cameraFile
         if (success && target != null && file != null) {
             viewModel.saveCapturedPhoto(file, target)
+        } else {
+            file?.delete()
         }
         pendingCameraTarget = null
+        cameraFile = null
     }
 
     val exercise = state.exercise
@@ -268,7 +273,14 @@ fun ExerciseDetailScreen(
                         onClick = { onEdit(exercise.id) },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (exercise.isCustom) {
+                    if (exercise.isArchived) {
+                        TextButton(
+                            onClick = { viewModel.save(exercise.copy(isArchived = false)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Вернуть в базу")
+                        }
+                    } else if (exercise.isCustom) {
                         TextButton(onClick = { confirmArchive = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Скрыть упражнение из базы", color = MaterialTheme.colorScheme.error)
                         }
@@ -320,8 +332,6 @@ fun ExerciseDetailScreen(
         )
     }
 }
-
-private var currentPhotoTarget: PhotoTarget? = null
 
 @Composable
 private fun PhotoTile(

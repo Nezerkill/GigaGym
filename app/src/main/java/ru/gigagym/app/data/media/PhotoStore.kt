@@ -34,15 +34,28 @@ class PhotoStore(private val context: Context) {
         target.absolutePath
     }.getOrNull()
 
-    fun file(path: String?): File? {
+    /**
+     * Возвращает файл, только если он лежит внутри приватной папки фото.
+     * Пути из импортированного бэкапа или базы не должны читать и удалять
+     * произвольные файлы приложения.
+     */
+    fun safeFile(path: String?): File? {
         if (path.isNullOrBlank()) return null
-        val file = File(path)
-        return if (file.exists()) file else null
+        val root = runCatching { dir.canonicalFile }.getOrNull() ?: return null
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+        return file.takeIf { it != root && it.startsWith(root) }
     }
 
+    fun file(path: String?): File? = safeFile(path)?.takeIf { it.isFile }
+
     fun delete(path: String?) {
-        if (path.isNullOrBlank()) return
-        runCatching { File(path).delete() }
+        val file = safeFile(path) ?: return
+        runCatching { file.delete() }
+    }
+
+    /** Удаляет все сохранённые фото: вызывать только после сброса ссылающихся данных. */
+    fun clearAll() {
+        dir.listFiles()?.forEach { file -> runCatching { file.delete() } }
     }
 
     fun newCameraFile(): File = File(dir, "camera_${System.currentTimeMillis()}.jpg")

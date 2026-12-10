@@ -70,6 +70,8 @@ class RestTimerTest {
 
         assertFalse(timer.state.value.isResting)
         assertEquals(1, finished.size)
+        // Отсчёт снимается и при завершении по тику, не только по «Пропустить».
+        assertTrue(host.calls.contains("hideCountdown"))
         job.cancel()
     }
 
@@ -325,6 +327,8 @@ class RestTimerTest {
 
         assertEquals(0, finished.size)
         assertFalse(timer.state.value.isResting)
+        // После смерти процесса отсчёт мог остаться висеть без состояния.
+        assertTrue(host.calls.contains("hideCountdown"))
         job.cancel()
     }
 }

@@ -157,6 +157,17 @@ class GoalObservationMapperTest {
     }
 
     @Test
+    fun `e1rm shares the metrics formula so a single rep equals its weight`() {
+        val result = GoalObservationMapper.toObservations(
+            criterion("EXERCISE_E1RM", "e1rm", "KG", 7),
+            0,
+            listOf(session(1, 12, sets = arrayOf(set(1, 1, reps = 1, weight = 100.0)))),
+            listOf(exercise),
+        )
+        assertEquals(100.0, result.single().value, 0.0)
+    }
+
+    @Test
     fun `e1rm ignores legacy timed exercise rows without explicit duration`() {
         val result = GoalObservationMapper.toObservations(
             criterion("EXERCISE_E1RM", "e1rm", "KG", 7),

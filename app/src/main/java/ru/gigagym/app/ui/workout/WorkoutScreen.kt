@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -107,6 +109,16 @@ fun WorkoutScreen(
 
     var showFinish by remember { mutableStateOf(false) }
     var showCancel by remember { mutableStateOf(false) }
+    var showEmptyFinish by remember { mutableStateOf(false) }
+    var showDiscardedFinish by remember { mutableStateOf(false) }
+    // Пустую тренировку не отправляем в диалог заметки: сразу объясняем выбор.
+    val requestFinish = {
+        if (!state.loading && !state.hasWorkingSets) {
+            showEmptyFinish = true
+        } else {
+            showFinish = true
+        }
+    }
     var showGeneralWarmup by rememberSaveable { mutableStateOf(true) }
     var editingSet by remember { mutableStateOf<WorkSetUi?>(null) }
     var editingNote by remember { mutableStateOf<WorkoutItemUi?>(null) }
@@ -147,7 +159,7 @@ fun WorkoutScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is WorkoutEvent.RestFinished -> {
-                    vibrate(context)
+                    if (viewModel.vibrationEnabled) vibrate(context)
                     snackbar.showSnackbar("Отдых закончился — следующий подход")
                 }
                 is WorkoutEvent.Failed -> snackbar.showSnackbar(event.message)
@@ -158,6 +170,8 @@ fun WorkoutScreen(
                 is WorkoutEvent.PersonalRecord -> snackbar.showSnackbar(
                     "Новый рекорд: ${event.exercise} · ${event.weightKg.format()} кг × ${event.reps}",
                 )
+                WorkoutEvent.EmptyWorkout -> showEmptyFinish = true
+                WorkoutEvent.WorkoutDiscarded -> showDiscardedFinish = true
             }
         }
     }
@@ -169,6 +183,7 @@ fun WorkoutScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -189,7 +204,7 @@ fun WorkoutScreen(
                     )
                 }
                 if (state.hasSession) {
-                    TextButton(onClick = { showFinish = true }) {
+                    TextButton(onClick = requestFinish) {
                         Text("Завершить", style = MaterialTheme.typography.labelLarge)
                     }
                 }
@@ -205,6 +220,7 @@ fun WorkoutScreen(
                     exercise = rest.exerciseName,
                     onSkip = viewModel::skipRest,
                     onAdd = { viewModel.addRest(30) },
+                    onSubtract = { viewModel.subtractRest(30) },
                 )
             }
         },
@@ -301,7 +317,7 @@ fun WorkoutScreen(
                 item {
                     BigButton(
                         text = "Завершить тренировку",
-                        onClick = { showFinish = true },
+                        onClick = requestFinish,
                         modifier = Modifier.fillMaxWidth(),
                         tonal = true,
                     )
@@ -323,7 +339,42 @@ fun WorkoutScreen(
             onDismiss = { showFinish = false },
             onConfirm = { note, feeling ->
                 showFinish = false
-                viewModel.finish(note, feeling, onFinished, onDiscarded)
+                viewModel.finish(note, feeling, onFinished)
+            },
+        )
+    }
+
+    if (showEmptyFinish) {
+        ConfirmDialog(
+            title = "Нет рабочих подходов",
+            text = "Тренировка без рабочих подходов не попадёт в историю. " +
+                "Выйти без записи или вернуться и записать подход?",
+            confirmText = "Выйти без записи",
+            dismissText = "Продолжить",
+            destructive = true,
+            onConfirm = {
+                showEmptyFinish = false
+                viewModel.cancel(onDiscarded)
+            },
+            onDismiss = { showEmptyFinish = false },
+        )
+    }
+
+    if (showDiscardedFinish) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Тренировка не сохранена") },
+            text = {
+                Text(
+                    "В ней не было рабочих подходов, поэтому она удалена и не попадёт " +
+                        "в историю, объём и серию.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardedFinish = false
+                    onDiscarded()
+                }) { Text("Понятно") }
             },
         )
     }
@@ -505,6 +556,7 @@ private fun RestBar(
     exercise: String?,
     onSkip: () -> Unit,
     onAdd: () -> Unit,
+    onSubtract: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -512,7 +564,12 @@ private fun RestBar(
         tonalElevation = 3.dp,
         shadowElevation = 8.dp,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 12.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 12.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     Dates.elapsed(remaining.toLong()),
@@ -530,6 +587,9 @@ private fun RestBar(
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
                     )
+                }
+                TextButton(onClick = onSubtract) {
+                    Text("−30 с", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 TextButton(onClick = onAdd) {
                     Text("+30 с", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -808,7 +868,7 @@ private fun WorkoutExerciseCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { onDeleteSet(set.id) }, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = { onDeleteSet(set.id) }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Filled.Clear,
                             contentDescription = "Удалить подход",
@@ -1100,7 +1160,8 @@ private fun WorkoutExerciseCard(
 }
 
 private fun updateNeedsWeight(item: WorkoutItemUi): Boolean =
-    !(item.exercise.isTimed && item.exercise.equipment == ru.gigagym.app.data.model.Equipment.BODYWEIGHT)
+    // Собственный вес можно записать с 0 кг: вес — необязательная добавка.
+    item.exercise.equipment != ru.gigagym.app.data.model.Equipment.BODYWEIGHT
 
 @Composable
 private fun CompactStepper(
@@ -1118,7 +1179,7 @@ private fun CompactStepper(
             .heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onMinus, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = onMinus, modifier = Modifier.size(48.dp)) {
             Text("−", style = MaterialTheme.typography.titleLarge)
         }
         Column(
@@ -1146,7 +1207,7 @@ private fun CompactStepper(
                 )
             }
         }
-        IconButton(onClick = onPlus, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = onPlus, modifier = Modifier.size(48.dp)) {
             Text("+", style = MaterialTheme.typography.titleLarge)
         }
     }

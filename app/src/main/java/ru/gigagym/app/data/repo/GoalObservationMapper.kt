@@ -7,6 +7,7 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalTestEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
+import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.goals.BodyMeasurementMapper
 import ru.gigagym.app.domain.goals.GoalObservation
 import java.time.Instant
@@ -111,7 +112,7 @@ object GoalObservationMapper {
                 val best = session.workingSets.asSequence()
                     .filter { it.exerciseId == exerciseId && it.durationSeconds == null && it.distanceMeters == null }
                     .filter { it.reps in 1..12 }
-                    .map { it.weightKg * (1.0 + it.reps / 30.0) }
+                    .map { Metrics.epley1Rm(it.weightKg, it.reps) }
                     .maxOrNull() ?: return@mapNotNull null
                 val date = Instant.ofEpochMilli(session.session.startedAt)
                     .atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt()

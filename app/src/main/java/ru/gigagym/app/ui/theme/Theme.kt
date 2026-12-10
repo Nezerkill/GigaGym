@@ -2,11 +2,14 @@ package ru.gigagym.app.ui.theme
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -106,6 +109,11 @@ private val AppShapes = Shapes(
 @Composable
 fun GigaGymTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
+    /**
+     * Материал You на Android 12+. По умолчанию выключен: фирменная зелёная
+     * палитра — часть бренда, а ThemeMode отвечает только за светлую/тёмную.
+     */
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark = when (mode) {
@@ -113,7 +121,8 @@ fun GigaGymTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val activity = LocalContext.current as? Activity
+    val context = LocalContext.current
+    val activity = context as? Activity
     if (activity != null) {
         SideEffect {
             val window = activity.window
@@ -123,8 +132,14 @@ fun GigaGymTheme(
             }
         }
     }
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> DarkColors
+        else -> LightColors
+    }
     MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = AppTypography,
         shapes = AppShapes,
         content = content,

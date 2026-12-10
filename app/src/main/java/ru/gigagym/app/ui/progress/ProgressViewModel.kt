@@ -19,6 +19,8 @@ import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.MuscleGroupVolume
 import ru.gigagym.app.domain.TrainingLoad
 import ru.gigagym.app.domain.WeeklyVolume
+import ru.gigagym.app.util.Plurals
+import ru.gigagym.app.util.plural
 import java.time.LocalDate
 
 /** Одна строка личного рекорда: упражнение и лучший результат за всё время. */
@@ -40,6 +42,8 @@ data class ProgressUiState(
     val streakWeeks: Int = 0,
     val currentWeightKg: Double? = null,
     val weightChange30d: Double? = null,
+    /** Окно изменения веса в днях: 30 или фактический промежуток от первого замера. */
+    val weightChangeDays: Int? = null,
     /** Записи веса по возрастанию даты, как отдаёт Room. */
     val weights: List<BodyWeightEntity> = emptyList(),
     /** Записи кардио, свежие сверху. */
@@ -91,13 +95,7 @@ class ProgressViewModel(
             .sortedByDescending { it.e1rmKg }
 
         val latestWeight = weights.lastOrNull()
-        val cutoff = today.minusDays(30).toEpochDay()
-        val baseline = weights.lastOrNull { it.epochDay <= cutoff } ?: weights.firstOrNull()
-        val weightChange = if (latestWeight != null && baseline != null && baseline.id != latestWeight.id) {
-            latestWeight.kg - baseline.kg
-        } else {
-            null
-        }
+        val weightChange = weightChangeSummary(weights, today)
 
         ProgressUiState(
             loading = false,
@@ -105,7 +103,8 @@ class ProgressViewModel(
             weeklyVolume = Metrics.weeklyVolume(results, 12, today),
             streakWeeks = Metrics.trainingStreakWeeks(results, today),
             currentWeightKg = latestWeight?.kg,
-            weightChange30d = weightChange,
+            weightChange30d = weightChange?.deltaKg,
+            weightChangeDays = weightChange?.days,
             weights = weights,
             cardio = cardio,
             measurements = measurements,
@@ -200,3 +199,29 @@ class ProgressViewModel(
         val MEASUREMENT_TYPES = setOf("CHEST", "WAIST", "ARM")
     }
 }
+
+/** Изменение веса и честная длина окна: 30 дней или весь доступный период. */
+internal data class WeightChangeSummary(val deltaKg: Double, val days: Int)
+
+/**
+ * Считает изменение от последнего замера к точке на границе 30 дней. Если истории
+ * меньше 30 дней, базой становится самый первый замер, а окно — фактический промежуток.
+ */
+internal fun weightChangeSummary(
+    weights: List<BodyWeightEntity>,
+    today: LocalDate,
+): WeightChangeSummary? {
+    if (weights.isEmpty()) return null
+    val ordered = weights.sortedBy { it.epochDay }
+    val latest = ordered.last()
+    val cutoff = today.minusDays(30).toEpochDay()
+    val baselineAtCutoff = ordered.lastOrNull { it.epochDay <= cutoff }
+    val baseline = baselineAtCutoff ?: ordered.first()
+    if (baseline.id == latest.id) return null
+    val days = if (baselineAtCutoff != null) 30 else (latest.epochDay - baseline.epochDay).toInt()
+    return WeightChangeSummary(deltaKg = latest.kg - baseline.kg, days = days)
+}
+
+/** Подпись окна изменения веса: «за 12 дней», «за 30 дней», «за 1 день». */
+internal fun weightChangeCaption(days: Int?): String? =
+    days?.let { "за ${it.plural(Plurals.days)}" }

@@ -311,6 +311,42 @@ class WeightSuggestionEngineTest {
     }
 
     @Test
+    fun `прибавка веса не схлопывается в тот же вес после округления блинами`() {
+        val history = listOf(
+            session(
+                1, "2025-12-01",
+                listOf(
+                    working(20.0, 12, RirLevel.WITH_RESERVE),
+                    working(20.0, 12, RirLevel.WITH_RESERVE),
+                ),
+            ),
+        )
+        // Шаг упражнения 0,5 кг округлил бы 20,5 обратно к 20 кг.
+        val result = WeightSuggestionEngine.suggest(
+            plan.copy(stepKg = 0.5),
+            history,
+            loadStepKg = 2.5,
+            minWeightKg = 20.0,
+        )
+
+        assertEquals(SuggestionKind.INCREASE, result.kind)
+        assertEquals(22.5, result.weightKg!!, 0.001)
+        assertTrue(result.advice.contains("22,5"))
+    }
+
+    @Test
+    fun `верхняя граница без запаса не советует добирать уже взятые повторы`() {
+        val history = listOf(
+            session(1, "2025-12-01", listOf(working(55.0, 12, RirLevel.CLOSE))),
+        )
+
+        val result = WeightSuggestionEngine.suggest(plan, history)
+
+        assertEquals(SuggestionKind.HOLD, result.kind)
+        assertTrue(!result.advice.contains("добери"))
+    }
+
+    @Test
     fun `округление до шага не уводит вес в минус`() {
         assertEquals(0.0, WeightSuggestionEngine.roundToStep(0.5, 2.5), 0.001)
         assertEquals(52.5, WeightSuggestionEngine.roundToStep(52.6, 2.5), 0.001)

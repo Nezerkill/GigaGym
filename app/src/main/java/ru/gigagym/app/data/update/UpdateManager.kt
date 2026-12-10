@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 
 private const val NO_CONNECTION_MESSAGE = "Нет подключения к интернету"
 private const val NOTHING_TO_INSTALL_MESSAGE = "Сначала скачай обновление"
+private const val TRUNCATED_DOWNLOAD_MESSAGE = "Загрузка обновления неполная"
 private const val DEFAULT_CHECK_INTERVAL_MILLIS = 86_400_000L
 
 /**
@@ -121,7 +122,6 @@ class UpdateManager(
     private suspend fun doCheck(manual: Boolean) {
         val previous = _state.value
         val checkedAt = now()
-        store.saveLastCheck(checkedAt)
         _state.value = UpdateState.Checking
 
         val release = try {
@@ -139,8 +139,12 @@ class UpdateManager(
             } else {
                 previous
             }
+            // Время сохраняем только после успешного ответа: иначе сетевая
+            // ошибка откладывала бы повторную тихую проверку на сутки.
             return
         }
+
+        store.saveLastCheck(checkedAt)
 
         if (release == null || compareVersions(release.versionName, installedVersionName) != 1) {
             knownRelease = null
@@ -177,6 +181,12 @@ class UpdateManager(
                 updateIfActive(active) {
                     _state.value = UpdateState.Downloading(release, bytes, total)
                 }
+            }
+            // Без Content-Length транспорт не может заметить обрыв, а digest
+            // GitHub отдаёт не всегда. Размер ассета из API закрывает эту дыру
+            // до проверки APK.
+            if (release.apkSize > 0L && destination.length() != release.apkSize) {
+                throw UpdateException(TRUNCATED_DOWNLOAD_MESSAGE)
             }
             when (val verification = verifier.verify(destination, release)) {
                 ApkVerification.Valid -> {

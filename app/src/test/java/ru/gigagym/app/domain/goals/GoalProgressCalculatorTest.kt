@@ -135,8 +135,21 @@ class GoalProgressCalculatorTest {
         assertEquals(12, result.points.last().epochDay)
     }
 
+    @Test fun `near target stays below one hundred until target is actually reached`() {
+        val criterion = spec(target = 200.0)
+        assertEquals(99, GoalProgressCalculator.calculate(criterion, listOf(observation(11, 199.0))).percent)
+        assertEquals(100, GoalProgressCalculator.calculate(criterion, listOf(observation(11, 200.0))).percent)
+    }
+
+    @Test fun `decimal labels use the shared Russian comma format`() {
+        val result = GoalProgressCalculator.calculate(spec(target = 20.0), listOf(observation(11, 12.5)))
+        assertEquals("12,5 кг", result.currentLabel)
+        assertEquals("20 кг", result.targetLabel)
+    }
+
     @Test fun `aggregation supports average and minimum`() {
         assertEquals(60, GoalProgressCalculator.aggregate(listOf(40, 80), GoalAggregation.AVERAGE))
         assertEquals(40, GoalProgressCalculator.aggregate(listOf(40, 80), GoalAggregation.MINIMUM))
+        assertEquals(99, GoalProgressCalculator.aggregate(listOf(99, 100), GoalAggregation.AVERAGE))
     }
 }

@@ -71,11 +71,12 @@ data class MonthSessionsUi(
     val sessions: List<SessionUi>,
 )
 
-/** Режим истории и фильтр по упражнению переключаются вместе. */
+/** Режим истории, фильтр по упражнению и поисковый запрос переключаются вместе. */
 @Immutable
 data class HistoryListOptions(
     val listMode: Boolean = false,
     val exerciseId: Long? = null,
+    val query: String = "",
 )
 
 /** Ячейка календаря: null — пустая клетка до/после дней месяца. */
@@ -97,6 +98,8 @@ data class ExerciseFocusUi(
     val record: ExerciseRecord?,
     /** Максимальный рабочий вес по тренировкам, старые → новые. */
     val points: List<Float>,
+    /** Даты точек [points] в том же порядке. */
+    val pointDates: List<LocalDate>,
     val sessionCount: Int,
 )
 
@@ -111,6 +114,7 @@ data class HistoryUiState(
     val monthSessionCount: Int = 0,
     val listMode: Boolean = false,
     val filterExerciseId: Long? = null,
+    val query: String = "",
     val filterOptions: List<ExerciseFilterOption> = emptyList(),
     val months: List<MonthSessionsUi> = emptyList(),
 ) {
@@ -158,6 +162,16 @@ class HistoryViewModel(
         listOptions.value = listOptions.value.copy(exerciseId = exerciseId)
     }
 
+    /** Поиск по названию упражнения или тренировки в режиме списка. */
+    fun setQuery(query: String) {
+        listOptions.value = listOptions.value.copy(query = query)
+    }
+
+    /** Сбрасывает фильтр и поиск, когда в списке ничего не нашлось. */
+    fun clearFilters() {
+        listOptions.value = listOptions.value.copy(exerciseId = null, query = "")
+    }
+
     /** Удаляет завершённую тренировку со всеми подходами: ошибочную запись надо уметь убрать. */
     fun deleteSession(sessionId: Long) {
         viewModelScope.launch { repository.deleteSession(sessionId) }
@@ -199,11 +213,19 @@ class HistoryViewModel(
             .map { toSessionUi(it, exerciseById) }
 
         // Режим списка: все завершённые тренировки по месяцам, с необязательным
-        // фильтром по упражнению.
+        // фильтром по упражнению и поиском по названию упражнения/тренировки.
+        val query = options.query.trim()
         val filtered = dated
             .filter { (session, _) ->
-                options.exerciseId == null ||
+                val byExercise = options.exerciseId == null ||
                     session.sets.any { it.exerciseId == options.exerciseId && it.isCompleted }
+                val names = session.sets
+                    .mapNotNull { exerciseById[it.exerciseId]?.name }
+                    .distinct()
+                    .toTypedArray()
+                val byQuery = query.isEmpty() ||
+                    matchesSearch(query, session.session.title, *names)
+                byExercise && byQuery
             }
             .sortedByDescending { it.first.session.startedAt }
             .map { (session, date) -> toSessionUi(session, exerciseById, date) }
@@ -237,6 +259,7 @@ class HistoryViewModel(
             monthSessionCount = dated.count { YearMonth.from(it.second) == currentMonth },
             listMode = options.listMode,
             filterExerciseId = options.exerciseId,
+            query = options.query,
             filterOptions = filterOptions,
             months = months,
         )
@@ -342,9 +365,14 @@ class HistoryViewModel(
             }
             .sortedByDescending { it.date }
 
-        val points = history
+        val pointPairs = history
             .sortedBy { it.date }
-            .mapNotNull { it.workingSets.maxOfOrNull { set -> set.weightKg }?.toFloat() }
+            .mapNotNull { result ->
+                result.workingSets.maxOfOrNull { set -> set.weightKg }
+                    ?.let { result.date to it.toFloat() }
+            }
+        val points = pointPairs.map { it.second }
+        val pointDates = pointPairs.map { it.first }
         val latest = history.firstOrNull()
 
         return ExerciseFocusUi(
@@ -360,7 +388,15 @@ class HistoryViewModel(
                 exerciseById[exerciseId]?.isTimed == true,
             ),
             points = points,
+            pointDates = pointDates,
             sessionCount = history.size,
         )
     }
+}
+
+/** Поиск без регистра хотя бы по одному полю; пустой запрос совпадает со всем. */
+internal fun matchesSearch(query: String, vararg fields: String?): Boolean {
+    val needle = query.trim()
+    if (needle.isEmpty()) return true
+    return fields.any { it?.contains(needle, ignoreCase = true) == true }
 }

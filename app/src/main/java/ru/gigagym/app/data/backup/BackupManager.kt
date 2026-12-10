@@ -2,6 +2,8 @@ package ru.gigagym.app.data.backup
 
 import android.util.Log
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import ru.gigagym.app.data.db.AppDatabase
@@ -24,6 +26,7 @@ import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
+import ru.gigagym.app.data.settings.SettingsState
 import ru.gigagym.app.domain.PainTracking
 import ru.gigagym.app.domain.goals.GoalAggregation
 import ru.gigagym.app.domain.goals.GoalCondition
@@ -233,6 +236,8 @@ data class BackupPayload(
     val bodyMeasurements: List<BodyMeasurementDto> = emptyList(),
     val goalTests: List<GoalTestDto> = emptyList(),
     val goalStatusHistory: List<GoalStatusHistoryDto> = emptyList(),
+    /** Настройки пользователя; null в старых бэкапах — тогда ничего не применяется. */
+    val settings: SettingsState? = null,
 )
 
 data class ImportResult(
@@ -242,6 +247,8 @@ data class ImportResult(
     val sets: Int = 0,
     val goals: Int = 0,
     val measurements: Int = 0,
+    /** Настройки из бэкапа: применяются вызывающим после успешного импорта. */
+    val settings: SettingsState? = null,
     val error: String? = null,
 )
 
@@ -265,7 +272,7 @@ class BackupManager(
         ignoreUnknownKeys = true
     }
 
-    suspend fun exportPayload(): BackupPayload = db.withTransaction {
+    suspend fun exportPayload(settings: SettingsState? = null): BackupPayload = db.withTransaction {
         val exercises = db.exerciseDao().allOnce()
         val templates = db.templateDao().allTemplatesOnce()
         val items = templates.flatMap { db.templateDao().items(it.id) }
@@ -409,12 +416,18 @@ class BackupManager(
             goalStatusHistory = statusHistory.map {
                 GoalStatusHistoryDto(it.id, it.goalId, it.status, it.epochDay)
             },
+            settings = settings,
         )
     }
 
-    suspend fun exportJson(): String = json.encodeToString(BackupPayload.serializer(), exportPayload())
+    suspend fun exportJson(settings: SettingsState? = null): String = withContext(Dispatchers.IO) {
+        json.encodeToString(BackupPayload.serializer(), exportPayload(settings))
+    }
 
-    suspend fun importJson(text: String): ImportResult {
+    suspend fun importJson(text: String): ImportResult =
+        withContext(Dispatchers.IO) { importJsonOnIo(text) }
+
+    private suspend fun importJsonOnIo(text: String): ImportResult {
         val payload = runCatching {
             json.decodeFromString(BackupPayload.serializer(), text)
         }.getOrElse { return ImportResult(false, error = "Файл не похож на бэкап GigaGym: ${it.message}") }
@@ -444,8 +457,10 @@ class BackupManager(
                 repMax = dto.repMax.coerceIn(dto.repMin.coerceAtLeast(1), 600),
                 restSeconds = dto.restSeconds.coerceIn(10, 900),
                 instructions = dto.instructions,
-                machinePhotoPath = dto.machinePhotoBase64?.let(::restorePhoto) ?: dto.machinePhotoPath,
-                techniquePhotoPath = dto.techniquePhotoBase64?.let(::restorePhoto) ?: dto.techniquePhotoPath,
+                machinePhotoPath = dto.machinePhotoBase64?.let(::restorePhoto)
+                    ?: photos.file(dto.machinePhotoPath)?.absolutePath,
+                techniquePhotoPath = dto.techniquePhotoBase64?.let(::restorePhoto)
+                    ?: photos.file(dto.techniquePhotoPath)?.absolutePath,
                 isCustom = dto.isCustom,
                 barWeightKg = dto.barWeightKg,
                 isTimed = dto.isTimed,
@@ -669,10 +684,11 @@ class BackupManager(
             sets = sets.size,
             goals = goals.size,
             measurements = bodyMeasurements.size,
+            settings = payload.settings,
         )
     }
 
-    suspend fun exportCsv(): String {
+    suspend fun exportCsv(): String = withContext(Dispatchers.IO) {
         val exercises = db.exerciseDao().allOnce().associateBy { it.id }
         val sessions = db.sessionDao().allOnce().associateBy { it.id }
         val sets = db.sessionDao().allSetsOnce().sortedBy { it.loggedAt }
@@ -697,7 +713,7 @@ class BackupManager(
             sb.append(';').append(csv(set.note))
             sb.append('\n')
         }
-        return sb.toString()
+        sb.toString()
     }
 
     private fun csv(value: String): String {
@@ -717,12 +733,18 @@ class BackupManager(
         if (bytes.isEmpty() || bytes.size > MAX_PHOTO_BYTES) null else photos.saveBytes(bytes)
     }.getOrNull()
 
+    /** Удаляет сохранённые фото: после полного сброса база на них не ссылается. */
+    fun clearSavedPhotos() = photos.clearAll()
+
     fun defaultFileName(prefix: String, date: LocalDate = LocalDate.now()): String =
         "gigagym-$prefix-${date.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))}"
 
     companion object {
-        /** 5 — цели, критерии, замеры, ручные тесты, история статусов, секунды и метры. */
-        const val SCHEMA_VERSION = 5
+        /**
+         * 5 — цели, критерии, замеры, ручные тесты, история статусов, секунды и метры.
+         * 6 — необязательный блок настроек пользователя.
+         */
+        const val SCHEMA_VERSION = 6
         private val GOAL_STATUSES = setOf("ACTIVE", "ACHIEVED", "DEFERRED")
         private val MEASUREMENT_TYPES = setOf("CHEST", "WAIST", "ARM")
         private const val MAX_PHOTO_BYTES = 8L * 1024 * 1024

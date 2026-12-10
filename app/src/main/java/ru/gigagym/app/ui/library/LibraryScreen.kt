@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -60,8 +61,12 @@ fun LibraryScreen(
     Scaffold(
         topBar = {
             ScreenTopBar(
-                title = "База упражнений",
-                subtitle = state.exercises.size.plural(Plurals.exercises),
+                title = if (state.showArchived) "Скрытые упражнения" else "База упражнений",
+                subtitle = if (state.showArchived) {
+                    "Верни нужные в базу"
+                } else {
+                    state.exercises.size.plural(Plurals.exercises)
+                },
                 onBack = onBack,
             ) {
                 IconButton(onClick = onCreateExercise) {
@@ -125,16 +130,29 @@ fun LibraryScreen(
                         label = { Text(eq.label) },
                     )
                 }
+                FilterChip(
+                    selected = state.showArchived,
+                    onClick = viewModel::toggleArchived,
+                    label = {
+                        Text(
+                            if (state.hiddenCount > 0) "Скрытые (${state.hiddenCount})" else "Скрытые",
+                        )
+                    },
+                )
             }
 
             if (state.loading) {
                 LoadingScreen(Modifier.weight(1f))
             } else if (state.exercises.isEmpty()) {
                 EmptyState(
-                    title = "Ничего не нашлось",
-                    text = "Измени фильтр или добавь своё упражнение.",
-                    actionText = "Добавить своё",
-                    onAction = onCreateExercise,
+                    title = if (state.showArchived) "Скрытых нет" else "Ничего не нашлось",
+                    text = if (state.showArchived) {
+                        "Скрытые упражнения появятся здесь — их можно вернуть в базу."
+                    } else {
+                        "Измени фильтр или добавь своё упражнение."
+                    },
+                    actionText = if (state.showArchived) null else "Добавить своё",
+                    onAction = if (state.showArchived) null else onCreateExercise,
                 )
             } else {
                 LazyColumn(
@@ -143,7 +161,15 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(state.exercises, key = { it.id }) { exercise ->
-                        ExerciseCard(exercise) { onOpenExercise(exercise.id) }
+                        ExerciseCard(
+                            exercise = exercise,
+                            onClick = { onOpenExercise(exercise.id) },
+                            onRestore = if (exercise.isArchived) {
+                                { viewModel.restore(exercise.id) }
+                            } else {
+                                null
+                            },
+                        )
                     }
                 }
             }
@@ -152,7 +178,11 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun ExerciseCard(exercise: ExerciseEntity, onClick: () -> Unit) {
+private fun ExerciseCard(
+    exercise: ExerciseEntity,
+    onClick: () -> Unit,
+    onRestore: (() -> Unit)? = null,
+) {
     AppCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ExercisePhoto(
@@ -204,6 +234,20 @@ private fun ExerciseCard(exercise: ExerciseEntity, onClick: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        if (exercise.isArchived && onRestore != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Скрыто из базы и выбора",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRestore) {
+                    Text("Вернуть в базу")
+                }
             }
         }
     }

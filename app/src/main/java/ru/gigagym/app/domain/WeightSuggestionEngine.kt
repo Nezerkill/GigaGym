@@ -101,6 +101,18 @@ object WeightSuggestionEngine {
             return (minWeightKg + steps * loadStepKg).coerceAtLeast(minWeightKg)
         }
 
+        // Прибавка должна реально набираться блинами: округление не может
+        // вернуть тот же вес, поэтому гарантируем минимум один шаг нагрузки.
+        val increasedWeight = run {
+            var candidate = loadable(lastWeight + plan.stepKg)
+            if (loadStepKg > 0.0) {
+                while (candidate < lastWeight + loadStepKg - 0.001) {
+                    candidate = loadable(candidate + loadStepKg)
+                }
+            }
+            candidate
+        }
+
         val effectiveWeight = deloadFactor?.let { loadable(roundToStep(lastWeight * it, plan.stepKg)) }
 
         // Линейная схема прибавляет шаг после выполненной тренировки, фиксированная
@@ -148,13 +160,13 @@ object WeightSuggestionEngine {
             )
 
             canIncrease -> WeightSuggestion(
-                weightKg = if (plan.isTimed) lastWeight else loadable(lastWeight + plan.stepKg),
+                weightKg = if (plan.isTimed) lastWeight else increasedWeight,
                 kind = SuggestionKind.INCREASE,
                 reason = lastLine,
                 advice = if (plan.isTimed) {
                     "Сегодня попробуй продержаться ${plan.repMax + 5} с."
                 } else {
-                    "Сегодня попробуй ${loadable(lastWeight + plan.stepKg).format()} кг."
+                    "Сегодня попробуй ${increasedWeight.format()} кг."
                 },
                 targetReps = plan.repMin..plan.repMax,
                 lastWeightKg = lastWeight,
@@ -173,7 +185,13 @@ object WeightSuggestionEngine {
                     } else {
                         "Вес фиксированный: увеличь его сам, когда ${plan.repMax} повторов станут лёгкими."
                     }
-                    plan.isTimed -> "Попробуй продержаться до ${plan.repMax} с."
+                    plan.isTimed -> if (allAtTop) {
+                        "Верхняя граница времени уже взята: добавь секунды или вес."
+                    } else {
+                        "Попробуй продержаться до ${plan.repMax} с."
+                    }
+                    allAtTop -> "Оставь ${lastWeight.format()} кг: ${plan.repMax} повторов уже взяты, " +
+                        "но без запаса. Сделай чище или добавь вес вручную."
                     else -> "Оставь ${lastWeight.format()} кг и добери до ${plan.repMax} повторов."
                 },
                 targetReps = plan.repMin..plan.repMax,

@@ -1,6 +1,6 @@
 package ru.gigagym.app.domain.goals
 
-import kotlin.math.roundToInt
+import ru.gigagym.app.domain.format
 
 object GoalProgressCalculator {
     fun calculate(spec: GoalCriterionSpec, observations: List<GoalObservation>): CriterionProgress {
@@ -49,12 +49,12 @@ object GoalProgressCalculator {
         val completedWithoutPostStart = baselineSatisfied && afterStart.isEmpty()
         val current = best ?: if (completedWithoutPostStart) baseline else null
         val targetLabel = if (compound) listOfNotNull(
-            spec.targetWeightKg?.let { "${format(it)} кг" },
-            spec.targetQuantity?.let { "${format(it)} ${spec.unit.displayName}" },
+            spec.targetWeightKg?.let { "${it.format()} кг" },
+            spec.targetQuantity?.let { "${it.format()} ${spec.unit.displayName}" },
             spec.targetSets?.let { "$it подх." },
         ).joinToString(" · ") else if (spec.condition == GoalCondition.RANGE)
-            "${format(spec.targetValue)}–${format(spec.targetValueMax ?: spec.targetValue)} ${spec.unit.displayName}"
-        else "${format(spec.targetValue)} ${spec.unit.displayName}"
+            "${spec.targetValue.format()}–${(spec.targetValueMax ?: spec.targetValue).format()} ${spec.unit.displayName}"
+        else "${spec.targetValue.format()} ${spec.unit.displayName}"
         return CriterionProgress(current?.let { label(it, spec, compound) } ?: "—", targetLabel,
             if (completedWithoutPostStart) 100 else percent, points)
     }
@@ -62,7 +62,8 @@ object GoalProgressCalculator {
     fun aggregate(values: List<Int>, aggregation: GoalAggregation): Int {
         if (values.isEmpty()) return 0
         return when (aggregation) {
-            GoalAggregation.AVERAGE -> values.average().roundToInt()
+            // Тоже floor: среднее из 99 и 100 не должно показывать 100 %.
+            GoalAggregation.AVERAGE -> values.average().toInt()
             GoalAggregation.MINIMUM -> values.minOrNull()!!
         }.coerceIn(0, 100)
     }
@@ -70,21 +71,23 @@ object GoalProgressCalculator {
     private fun ratio(value: Double?, target: Double): Double =
         if (value == null || target <= 0.0) 0.0 else value / target
 
+    // Цель считается достигнутой только при фактическом выполнении: округление
+    // вверх превращало 99,5 % в 100 % и архивировало ещё недостигнутую цель.
     private fun percent(value: Double): Int =
-        (value.coerceIn(0.0, 1.0) * 100).roundToInt()
+        (value.coerceIn(0.0, 1.0) * 100.0 + EPSILON).toInt().coerceIn(0, 100)
 
     private fun distance(value: Double, min: Double, max: Double): Double =
         when { value < min -> min - value; value > max -> value - max; else -> 0.0 }
 
     private fun label(observation: GoalObservation, spec: GoalCriterionSpec, compound: Boolean): String =
         if (compound) listOfNotNull(
-            observation.weightKg?.let { "${format(it)} кг" },
-            observation.quantity?.let { "${format(it)} ${spec.unit.displayName}" },
+            observation.weightKg?.let { "${it.format()} кг" },
+            observation.quantity?.let { "${it.format()} ${spec.unit.displayName}" },
             observation.sets?.let { "$it подх." },
-        ).joinToString(" · ") else "${format(observation.value)} ${spec.unit.displayName}"
+        ).joinToString(" · ") else "${observation.value.format()} ${spec.unit.displayName}"
 
-    private fun format(value: Double): String =
-        if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+    /** Гасит погрешность double, чтобы ровно выполненная цель не осталась на 99 %. */
+    private const val EPSILON = 1e-6
 
     private val GoalUnit.displayName: String
         get() = when (this) {

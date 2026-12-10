@@ -119,6 +119,12 @@ class SettingsViewModel(
     fun setPlateWeights(weights: Set<Double>) =
         settings.update { it.copy(plateWeightsKg = weights.filter { w -> w in 0.25..50.0 }.toSet()) }
 
+    fun setVibrationEnabled(value: Boolean) =
+        settings.update { it.copy(vibrationEnabled = value) }
+
+    fun setRestNotificationEnabled(value: Boolean) =
+        settings.update { it.copy(restNotificationEnabled = value) }
+
     fun setHealthAutoExport(value: Boolean) =
         settings.update { it.copy(healthAutoExport = value) }
 
@@ -242,7 +248,8 @@ class SettingsViewModel(
     fun exportJson(uri: Uri) = viewModelScope.launch {
         _busy.value = true
         runCatching {
-            write(uri, backup.exportJson())
+            val text = backup.exportJson(settings.current)
+            withContext(Dispatchers.IO) { write(uri, text) }
         }.onSuccess {
             _messages.emit("JSON-бэкап сохранён")
         }.onFailure {
@@ -254,7 +261,8 @@ class SettingsViewModel(
     fun exportCsv(uri: Uri) = viewModelScope.launch {
         _busy.value = true
         runCatching {
-            write(uri, backup.exportCsv())
+            val text = backup.exportCsv()
+            withContext(Dispatchers.IO) { write(uri, text) }
         }.onSuccess {
             _messages.emit("CSV с подходами сохранён")
         }.onFailure {
@@ -266,10 +274,13 @@ class SettingsViewModel(
     fun importJson(uri: Uri) = viewModelScope.launch {
         _busy.value = true
         runCatching {
-            val text = read(uri) ?: error("Не удалось прочитать файл")
-            backup.importJson(text)
+            withContext(Dispatchers.IO) {
+                val text = read(uri) ?: error("Не удалось прочитать файл")
+                backup.importJson(text)
+            }
         }.onSuccess { result ->
             if (result.success) {
+                result.settings?.let(settings::applyImported)
                 repository.ensureCatalogSeeded()
                 reminders.reschedule()
                 _messages.emit(
@@ -281,6 +292,36 @@ class SettingsViewModel(
             }
         }.onFailure {
             _messages.emit("Ошибка импорта: ${it.message}")
+        }
+        _busy.value = false
+    }
+
+    /**
+     * Полный сброс: репозиторий одной транзакцией чистит дневник и заново
+     * засевает каталог с программой, затем удаляются осиротевшие фото.
+     */
+    fun resetAllData() = viewModelScope.launch {
+        _busy.value = true
+        runCatching {
+            val result = withContext(Dispatchers.IO) {
+                repository.resetAllData().also { backup.clearSavedPhotos() }
+            }
+            settings.update {
+                it.copy(
+                    programStartEpochDay = LocalDate.now().toEpochDay(),
+                    deloadWeekStartEpochDay = 0L,
+                    deloadSnoozeUntilEpochDay = 0L,
+                )
+            }
+            reminders.reschedule()
+            result
+        }.onSuccess { result ->
+            _messages.emit(
+                "Данные удалены. Каталог восстановлен: " +
+                    "${result.exercises.plural(Plurals.exercises)}, программа пересобрана.",
+            )
+        }.onFailure {
+            _messages.emit("Не удалось удалить данные: ${it.message}")
         }
         _busy.value = false
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,6 +77,7 @@ fun ScreenTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .padding(start = if (onBack != null) 4.dp else 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -225,13 +227,21 @@ private const val ASSET_PREFIX = "asset:"
 
 private fun decodePhoto(context: Context, path: String, maxDimensionPx: Int): ImageBitmap? = runCatching {
     val isAsset = path.startsWith(ASSET_PREFIX)
-    if (!isAsset && !File(path).exists()) return null
+    // Путь из базы показываем только внутри приватной папки фото, а не любой файл.
+    val source = if (isAsset) {
+        path
+    } else {
+        val photosDir = File(context.filesDir, "photos").canonicalFile
+        val file = File(path).canonicalFile
+        if (!file.startsWith(photosDir) || !file.isFile) return null
+        file.absolutePath
+    }
     val assetName = path.removePrefix(ASSET_PREFIX)
 
     fun decode(options: BitmapFactory.Options): Bitmap? = if (isAsset) {
         context.assets.open(assetName).use { BitmapFactory.decodeStream(it, null, options) }
     } else {
-        BitmapFactory.decodeFile(path, options)
+        BitmapFactory.decodeFile(source, options)
     }
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

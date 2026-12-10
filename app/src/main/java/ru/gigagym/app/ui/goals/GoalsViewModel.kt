@@ -265,6 +265,13 @@ class GoalDetailViewModel(
             repository.goalWithCriteriaOnce(goalId)?.goal?.let(goalReminders::schedule)
         }
     }
+
+    fun delete() {
+        viewModelScope.launch {
+            repository.deleteGoal(goalId)
+            goalReminders.cancel(goalId)
+        }
+    }
 }
 
 data class GoalEditorUiState(

@@ -98,6 +98,8 @@ private class FakeDownloader(
     var error: Throwable? = null,
     var suspendForever: Boolean = false,
     var writeBeforeError: Boolean = false,
+    /** Сколько байт записать; null — ровно apkSize из релиза. */
+    var writtenBytes: Int? = null,
 ) : ApkDownloader {
     var calls = 0
     var destination: File? = null
@@ -118,7 +120,8 @@ private class FakeDownloader(
             if (writeBeforeError) destination.writeText("broken")
             throw it
         }
-        destination.writeText("apk")
+        val size = writtenBytes ?: release.apkSize.toInt().coerceAtLeast(1)
+        destination.writeBytes(ByteArray(size))
         // Паузы дают планировщику доставить промежуточные состояния
         // коллектору: StateFlow склеивает синхронные обновления.
         onProgress(50L, 100L)
@@ -316,6 +319,28 @@ class UpdateManagerTest {
         assertEquals(1, source.calls)
         assertEquals(UpdateState.Available(RELEASE_1_1), manager.state.value)
         assertTrue(states.none { it is UpdateState.Error })
+        // Неудачная проверка не сдвигает время: иначе повтор будет только через сутки.
+        assertNull(store.savedLastCheck)
+        assertEquals(NOW - 25 * HOUR, store.lastCheck)
+    }
+
+    @Test
+    fun `failed auto check can retry immediately instead of waiting a day`() = runTest {
+        val store = FakeStore(lastCheck = NOW - 25 * HOUR)
+        val source = FakeSource(error = ConnectException("offline"))
+        val manager = manager(store = store, source = source)
+
+        manager.checkInBackground()
+        advanceUntilIdle()
+        assertEquals(1, source.calls)
+
+        source.error = null
+        source.result = RELEASE_1_1
+        manager.checkInBackground()
+        advanceUntilIdle()
+
+        assertEquals(2, source.calls)
+        assertEquals(UpdateState.Available(RELEASE_1_1), manager.state.value)
         assertEquals(NOW, store.savedLastCheck)
     }
 
@@ -391,6 +416,23 @@ class UpdateManagerTest {
         assertTrue(expectedFile.exists())
         assertTrue(states.any { it is UpdateState.Downloading })
         assertTrue(states.filterIsInstance<UpdateState.Downloading>().any { it.bytes == 100L })
+    }
+
+    @Test
+    fun `truncated download is rejected before verification`() = runTest {
+        val store = FakeStore(lastCheck = NOW, cached = RELEASE_1_1)
+        val downloader = FakeDownloader(writtenBytes = 50)
+        val verifier = FakeVerifier()
+
+        val manager = manager(store = store, downloader = downloader, verifier = verifier)
+        manager.downloadUpdate()
+        advanceUntilIdle()
+
+        val error = manager.state.value as UpdateState.Error
+        assertEquals("Загрузка обновления неполная", error.message)
+        assertEquals(RetryAction.DOWNLOAD, error.retry)
+        assertEquals(0, verifier.calls)
+        assertFalse(downloader.destination!!.exists())
     }
 
     @Test

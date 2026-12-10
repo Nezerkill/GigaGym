@@ -23,6 +23,7 @@ import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.db.relation.GoalWithCriteria
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.seed.ExerciseSeed
+import ru.gigagym.app.data.seed.ProgramSeed
 import ru.gigagym.app.data.seed.SeedProgram
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.domain.Deload
@@ -30,6 +31,12 @@ import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.model.SessionResult
 import java.time.LocalDate
 import java.time.ZoneId
+
+/** Что осталось после полного сброса: восстановленный каталог и число шаблонов. */
+data class DataResetResult(
+    val exercises: Int,
+    val templates: Int,
+)
 
 /** Результат добавления упражнения в тренировку дня из карты мышц. */
 data class ProgramAddResult(
@@ -89,7 +96,8 @@ class GymRepository(
     suspend fun saveGoal(goal: GoalEntity): Long {
         val id = goalDao.upsertGoal(goal)
         notifyChanged()
-        return id
+        // @Upsert возвращает -1 при UPDATE: отдаём id самой сущности.
+        return if (id > 0) id else goal.id
     }
 
     /**
@@ -193,7 +201,10 @@ class GymRepository(
                 bodyMeasurementDao.delete(replacingId)
             }
             val destination = bodyMeasurementDao.byDayAndType(measurement.epochDay, measurement.type)
-            bodyMeasurementDao.upsert(measurement.copy(id = destination?.id ?: 0L))
+            val targetId = destination?.id ?: 0L
+            val saved = bodyMeasurementDao.upsert(measurement.copy(id = targetId))
+            // @Upsert возвращает -1 при UPDATE: сохраняем id существующей строки.
+            if (saved > 0) saved else targetId
         }
         notifyChanged()
         return id
@@ -215,7 +226,8 @@ class GymRepository(
     suspend fun upsertExercise(exercise: ExerciseEntity): Long {
         val id = exerciseDao.upsert(exercise)
         notifyChanged()
-        return id
+        // @Upsert возвращает -1 при UPDATE: отдаём id самой сущности.
+        return if (id > 0) id else exercise.id
     }
 
     suspend fun setExerciseArchived(id: Long, archived: Boolean) {
@@ -253,7 +265,13 @@ class GymRepository(
     /** Первый запуск: стартовая база упражнений. Повторно не выполняется. */
     suspend fun ensureCatalogSeeded(): Int = seedMutex.withLock {
         if (exerciseDao.count() > 0) return@withLock 0
-        val now = System.currentTimeMillis()
+        val seeded = seedCatalog(System.currentTimeMillis())
+        notifyChanged()
+        seeded
+    }
+
+    /** Вставка встроенного каталога; вызывается только под [seedMutex]. */
+    private suspend fun seedCatalog(now: Long): Int {
         val entities = ExerciseSeed.all.map { seed ->
             ExerciseEntity(
                 name = seed.name,
@@ -270,8 +288,81 @@ class GymRepository(
             )
         }
         exerciseDao.insertAll(entities)
+        return entities.size
+    }
+
+    /**
+     * Полный сброс пользовательских данных одной транзакцией: дневник, история
+     * подходов, шаблоны, метрики, цели, метки боли и свои упражнения. После
+     * очистки заново засевается встроенный каталог и стартовая программа на тех
+     * же днях недели, поэтому приложение остаётся рабочим. Фото удаляет
+     * вызывающий через [ru.gigagym.app.data.media.PhotoStore].
+     */
+    suspend fun resetAllData(): DataResetResult = seedMutex.withLock {
+        val previousDays = templateDao.allTemplatesOnce()
+            .mapNotNull { it.dayOfWeek }
+            .distinct()
+            .sorted()
+        val trainingDays = previousDays.ifEmpty { listOf(2, 4, 6) }
+        val result = db.withTransaction {
+            goalDao.clearTests()
+            goalDao.clearStatusHistory()
+            goalDao.clearCriteria()
+            goalDao.clearGoals()
+            bodyMeasurementDao.clear()
+            sessionDao.clearSets()
+            sessionDao.clearSessionExercises()
+            sessionDao.clearSessions()
+            templateDao.clearItems()
+            templateDao.clearTemplates()
+            exerciseDao.clearPainMarks()
+            exerciseDao.clear()
+            metricsDao.clearWeights()
+            metricsDao.clearCardio()
+
+            val exercises = seedCatalog(System.currentTimeMillis())
+            val byName = exerciseDao.allOnce().associateBy { it.name }
+            var templates = 0
+            ProgramSeed.starter.days.forEachIndexed { index, day ->
+                val templateId = templateDao.upsertTemplate(
+                    WorkoutTemplateEntity(
+                        name = day.name,
+                        dayOfWeek = trainingDays.getOrNull(index),
+                        sortOrder = index,
+                    ),
+                )
+                templates++
+                day.items.forEachIndexed { itemIndex, item ->
+                    val exercise = byName[item.exerciseName] ?: return@forEachIndexed
+                    templateDao.upsertItem(
+                        TemplateExerciseEntity(
+                            templateId = templateId,
+                            exerciseId = exercise.id,
+                            sortOrder = itemIndex,
+                            sets = item.sets,
+                            repMin = item.repMin,
+                            repMax = item.repMax,
+                            note = item.note,
+                            startWeightKg = item.startWeightKg,
+                        ),
+                    )
+                }
+            }
+            trainingDays.drop(ProgramSeed.starter.days.size)
+                .forEachIndexed { extraIndex, dayOfWeek ->
+                    templateDao.upsertTemplate(
+                        WorkoutTemplateEntity(
+                            name = "Тренировка ${ProgramSeed.starter.days.size + extraIndex + 1}",
+                            dayOfWeek = dayOfWeek,
+                            sortOrder = ProgramSeed.starter.days.size + extraIndex,
+                        ),
+                    )
+                    templates++
+                }
+            DataResetResult(exercises = exercises, templates = templates)
+        }
         notifyChanged()
-        entities.size
+        result
     }
 
     /**
@@ -349,7 +440,8 @@ class GymRepository(
     suspend fun saveTemplate(template: WorkoutTemplateEntity): Long {
         val id = templateDao.upsertTemplate(template)
         notifyChanged()
-        return id
+        // @Upsert возвращает -1 при UPDATE: отдаём id самой сущности.
+        return if (id > 0) id else template.id
     }
 
     suspend fun deleteTemplate(id: Long) {
@@ -459,6 +551,9 @@ class GymRepository(
     }
 
     suspend fun replaceTemplateExercise(itemId: Long, exerciseId: Long, note: String = "") {
+        val item = templateDao.item(itemId) ?: return
+        // Замена на упражнение, которое уже есть в шаблоне, создала бы дубликат.
+        if (templateDao.items(item.templateId).any { it.id != itemId && it.exerciseId == exerciseId }) return
         templateDao.replaceExercise(itemId, exerciseId, note)
         notifyChanged()
     }
@@ -505,7 +600,8 @@ class GymRepository(
                     dayOfWeek = template?.template?.dayOfWeek,
                 ),
             )
-            template?.sortedItems?.forEachIndexed { index, item ->
+            // distinctBy: старые шаблоны могли остаться с дубликатами упражнения.
+            template?.sortedItems?.distinctBy { it.exerciseId }?.forEachIndexed { index, item ->
                 sessionDao.upsertSessionExercise(
                     SessionExerciseEntity(
                         sessionId = id,
@@ -527,6 +623,8 @@ class GymRepository(
 
     suspend fun addExerciseToSession(sessionId: Long, exerciseId: Long, supersetGroup: Int? = null) {
         val plan = sessionDao.withData(sessionId)?.sessionExercises.orEmpty()
+        // Одно и то же упражнение не дублируем: иначе подходы попадают в две карточки.
+        if (plan.any { it.exerciseId == exerciseId }) return
         val exercise = exerciseDao.byId(exerciseId) ?: return
         sessionDao.upsertSessionExercise(
             SessionExerciseEntity(
@@ -575,10 +673,12 @@ class GymRepository(
         notifyChanged()
     }
 
-    suspend fun replaceExerciseForToday(sessionExerciseId: Long, newExerciseId: Long) {
-        val sessionId = sessionDao.sessionIdOfExercise(sessionExerciseId) ?: return
-        val current = sessionDao.withData(sessionId)?.sessionExercises
-            ?.firstOrNull { it.id == sessionExerciseId } ?: return
+    /** Замена «только сегодня». false — упражнение уже есть в этой тренировке. */
+    suspend fun replaceExerciseForToday(sessionExerciseId: Long, newExerciseId: Long): Boolean {
+        val sessionId = sessionDao.sessionIdOfExercise(sessionExerciseId) ?: return false
+        val exercises = sessionDao.withData(sessionId)?.sessionExercises ?: return false
+        val current = exercises.firstOrNull { it.id == sessionExerciseId } ?: return false
+        if (exercises.any { it.id != sessionExerciseId && it.exerciseId == newExerciseId }) return false
         sessionDao.upsertSessionExercise(
             current.copy(
                 exerciseId = newExerciseId,
@@ -586,13 +686,17 @@ class GymRepository(
             ),
         )
         notifyChanged()
+        return true
     }
 
     /** Замена «навсегда»: правит упражнение в шаблоне этого дня. */
     suspend fun replaceExerciseForever(sessionId: Long, oldExerciseId: Long, newExerciseId: Long): Boolean {
         val session = sessionDao.withData(sessionId)?.session ?: return false
         val templateId = session.templateId ?: return false
-        val item = templateDao.items(templateId).firstOrNull { it.exerciseId == oldExerciseId } ?: return false
+        val items = templateDao.items(templateId)
+        val item = items.firstOrNull { it.exerciseId == oldExerciseId } ?: return false
+        // Не создаём дубликат, если новое упражнение уже стоит в шаблоне.
+        if (items.any { it.id != item.id && it.exerciseId == newExerciseId }) return false
         templateDao.replaceExercise(item.id, newExerciseId, item.note)
         notifyChanged()
         return true
