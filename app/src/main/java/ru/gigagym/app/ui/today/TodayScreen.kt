@@ -84,6 +84,7 @@ fun TodayScreen(
     onStartWorkout: (Long?) -> Unit,
     onResumeWorkout: (Long) -> Unit,
     onFinishedSession: (Long?) -> Unit,
+    onOpenExercise: (Long) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val healthSnapshot by viewModel.healthSnapshot.collectAsStateWithLifecycle()
@@ -390,6 +391,7 @@ fun TodayScreen(
             plans = state.plans,
             defaultDay = state.selectedDay,
             onDismiss = { selectedGroup = null },
+            onOpen = { exercise -> onOpenExercise(exercise.id) },
             onAdd = { exercise, day ->
                 viewModel.addExerciseToProgram(exercise.id, day) { result ->
                     scope.launch {

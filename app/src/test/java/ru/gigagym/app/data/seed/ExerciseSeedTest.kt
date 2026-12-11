@@ -16,6 +16,17 @@ class ExerciseSeedTest {
     }
 
     @Test
+    fun `досеиваются только отсутствующие упражнения`() {
+        val existing = ExerciseSeed.all.take(3).map { it.name }.toSet()
+
+        val missing = ExerciseSeed.missing(existing)
+
+        assertTrue(missing.size == ExerciseSeed.all.size - 3)
+        assertTrue(ExerciseSeed.missing(ExerciseSeed.all.map { it.name }.toSet()).isEmpty())
+        assertTrue(missing.none { it.name in existing })
+    }
+
+    @Test
     fun `каталог содержит сто уникальных упражнений`() {
         val names = ExerciseSeed.all.map { it.name }
 

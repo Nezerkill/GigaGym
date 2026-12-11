@@ -54,6 +54,7 @@ fun MuscleSheet(
     defaultDay: Int,
     onDismiss: () -> Unit,
     onAdd: (ExerciseEntity, Int) -> Unit,
+    onOpen: (ExerciseEntity) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var picked by remember { mutableStateOf<ExerciseEntity?>(null) }
@@ -83,7 +84,11 @@ fun MuscleSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(exercises, key = { it.id }) { exercise ->
-                    ExerciseAddRow(exercise) { picked = exercise }
+                    ExerciseAddRow(
+                        exercise = exercise,
+                        onAdd = { picked = exercise },
+                        onOpen = { onOpen(exercise) },
+                    )
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -105,8 +110,13 @@ fun MuscleSheet(
 }
 
 @Composable
-private fun ExerciseAddRow(exercise: ExerciseEntity, onAdd: () -> Unit) {
+private fun ExerciseAddRow(
+    exercise: ExerciseEntity,
+    onAdd: () -> Unit,
+    onOpen: () -> Unit,
+) {
     Surface(
+        onClick = onOpen,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),

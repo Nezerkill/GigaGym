@@ -525,5 +525,9 @@ object ExerciseSeed {
             instructions = "Ляг на бок, обопрись на предплечье, локоть под плечом.\nПоставь стопы друг на друга и подними таз.\nТело держи прямой линией от пяток до головы.\nНапряги пресс и ягодицы, не проваливай таз.\nОстановись, когда таз начал опускаться.",
             isTimed = true,
         ),
-    ) + ExerciseSeedExtra.all
+    ) + ExerciseSeedExtra.all + ExerciseSeedExtra2.all
+
+    /** Недостающие в базе встроенные упражнения: для досеивания после обновлений. */
+    fun missing(existingNames: Set<String>): List<SeedExercise> =
+        all.filter { it.name !in existingNames }
 }

@@ -232,6 +232,7 @@ fun GigaGymNav(
                             navController.navigate(Routes.summary(id)) { popUpTo(Routes.TODAY) }
                         }
                     },
+                    onOpenExercise = { navController.navigate(Routes.exercise(it)) },
                 )
             }
 

@@ -1,6 +1,7 @@
 package ru.gigagym.app.data.media
 
 import ru.gigagym.app.data.db.entity.ExerciseEntity
+import ru.gigagym.app.data.model.MuscleGroup
 
 /**
  * Фото упражнений по умолчанию из Free Exercise DB (Unlicense / public domain).
@@ -136,25 +137,47 @@ object ExerciseMedia {
         "Альпинист" to Frames("Plank_1", "Plank_1"),
     )
 
+    /**
+     * Для упражнений без отдельной съёмки берём ближайший кадр той же группы:
+     * лучше показать типичное движение группы, чем пустую плитку.
+     */
+    private val fallbackByGroup: Map<MuscleGroup, String> = mapOf(
+        MuscleGroup.CHEST to "Machine_Bench_Press",
+        MuscleGroup.BACK to "Seated_Cable_Rows",
+        MuscleGroup.SHOULDERS to "Seated_Dumbbell_Press",
+        MuscleGroup.ARMS to "Dumbbell_Bicep_Curl",
+        MuscleGroup.LEGS to "Barbell_Squat",
+        MuscleGroup.CALVES to "Standing_Calf_Raises",
+        MuscleGroup.CORE to "Weighted_Crunches",
+    )
+
     /** Исходное положение / тренажёр. */
-    fun defaultStart(name: String): String? {
-        val file = specialFrames[name]?.start ?: ids[name]?.let { "${it}_0" } ?: return null
+    fun defaultStart(name: String, group: MuscleGroup? = null): String? {
+        val file = specialFrames[name]?.start
+            ?: ids[name]?.let { "${it}_0" }
+            ?: group?.let { fallbackByGroup[it] }?.let { "${it}_0" }
+            ?: return null
         return "$PREFIX$file.webp"
     }
 
     /** Рабочая фаза движения. */
-    fun defaultFinish(name: String): String? {
-        val file = specialFrames[name]?.finish ?: ids[name]?.let { "${it}_1" } ?: return null
+    fun defaultFinish(name: String, group: MuscleGroup? = null): String? {
+        val file = specialFrames[name]?.finish
+            ?: ids[name]?.let { "${it}_1" }
+            ?: group?.let { fallbackByGroup[it] }?.let { "${it}_1" }
+            ?: return null
         return "$PREFIX$file.webp"
     }
 }
 
 /** Фото для плитки «Тренажёр / исходное положение». */
-fun ExerciseEntity.machinePhoto(): String? = machinePhotoPath ?: ExerciseMedia.defaultStart(name)
+fun ExerciseEntity.machinePhoto(): String? =
+    machinePhotoPath ?: ExerciseMedia.defaultStart(name, muscleGroup)
 
 /** Фото для плитки «Техника / рабочая фаза». */
-fun ExerciseEntity.techniquePhoto(): String? = techniquePhotoPath ?: ExerciseMedia.defaultFinish(name)
+fun ExerciseEntity.techniquePhoto(): String? =
+    techniquePhotoPath ?: ExerciseMedia.defaultFinish(name, muscleGroup)
 
 /** Миниатюра для списков: своё фото, затем встроенное. */
 fun ExerciseEntity.previewPhoto(): String? =
-    machinePhotoPath ?: techniquePhotoPath ?: ExerciseMedia.defaultStart(name)
+    machinePhotoPath ?: techniquePhotoPath ?: ExerciseMedia.defaultStart(name, muscleGroup)

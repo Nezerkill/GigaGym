@@ -18,3 +18,6 @@ local.properties
 
 # Снимки исходников «до задачи»: теперь историю хранит git
 .superpowers/
+
+# Логи браузерного MCP
+.playwright-mcp/

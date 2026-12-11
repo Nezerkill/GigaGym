@@ -24,7 +24,7 @@ app/src/main/java/ru/gigagym/app/
 │   ├── repo/                GymRepository (единая точка данных), HistoryMapper,
 │   │                        GoalObservationMapper (источники → ряды критериев)
 │   ├── backup/              BackupManager: JSON-бэкап/импорт и CSV
-│   ├── seed/                ExerciseSeed (50 упражнений), ProgramSeed (программа из ТЗ)
+│   ├── seed/                ExerciseSeed (встроенный каталог), ProgramSeed (готовые программы)
 │   ├── settings/            AppSettings (StateFlow<SettingsState>)
 │   ├── media/               PhotoStore (фото файлами, в БД — пути),
 │   │                        ExerciseMedia (встроенные public-domain фото)

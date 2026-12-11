@@ -24,6 +24,7 @@ import ru.gigagym.app.data.db.relation.GoalWithCriteria
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.seed.ExerciseSeed
 import ru.gigagym.app.data.seed.ProgramSeed
+import ru.gigagym.app.data.seed.SeedExercise
 import ru.gigagym.app.data.seed.SeedProgram
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.domain.Deload
@@ -262,17 +263,25 @@ class GymRepository(
             notifyChanged()
         }
 
-    /** Первый запуск: стартовая база упражнений. Повторно не выполняется. */
+    /**
+     * Досеивает встроенный каталог: новые упражнения после обновления
+     * появляются и у тех, у кого база уже есть. Пользовательские упражнения
+     * и архив не трогаются, дубли по имени не создаются.
+     */
     suspend fun ensureCatalogSeeded(): Int = seedMutex.withLock {
-        if (exerciseDao.count() > 0) return@withLock 0
-        val seeded = seedCatalog(System.currentTimeMillis())
+        val existingNames = exerciseDao.allOnce()
+            .filterNot { it.isCustom }
+            .mapTo(mutableSetOf()) { it.name }
+        val missing = ExerciseSeed.missing(existingNames)
+        if (missing.isEmpty()) return@withLock 0
+        val seeded = seedCatalog(System.currentTimeMillis(), missing)
         notifyChanged()
         seeded
     }
 
     /** Вставка встроенного каталога; вызывается только под [seedMutex]. */
-    private suspend fun seedCatalog(now: Long): Int {
-        val entities = ExerciseSeed.all.map { seed ->
+    private suspend fun seedCatalog(now: Long, seeds: List<SeedExercise> = ExerciseSeed.all): Int {
+        val entities = seeds.map { seed ->
             ExerciseEntity(
                 name = seed.name,
                 muscleGroup = seed.muscleGroup,
