@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.9.1] - 2026-12-12
+
+### Исправлено
+- Оценка еды больше не обращается к отключённой Gemini 2.0 Flash: используется
+  актуальная `gemini-3.5-flash-lite`, а при ответе 404 модель автоматически
+  меняется на запасную `gemini-4-hydrogen`.
+
+### Проверки
+- `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 333 теста
+  в 50 классах, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
+  release-APK собраны, release подписан локальным debug-keystore
+  (`apksigner verify`), `versionCode 18`, `versionName 1.9.1`.
+
 ## [1.9.0] - 2026-12-12
 
 ### Добавлено

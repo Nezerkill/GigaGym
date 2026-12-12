@@ -66,6 +66,26 @@ class GeminiNutritionClientTest {
     }
 
     @Test
+    fun `falls back to the next model when the first is gone`() = runBlocking {
+        val urls = mutableListOf<String>()
+        val client = GeminiNutritionClient(
+            transport = { url, _ ->
+                urls += url
+                if (urls.size == 1) error("Gemini API: 404 NOT_FOUND")
+                geminiResponse(
+                    """[{"name":"Суп","grams":250,"kcal":120,"protein":5,"fat":4,"carbs":14}]""",
+                )
+            },
+        )
+
+        val result = client.analyze("суп", "key")
+
+        assertTrue(result is NutritionAnalysis.Success)
+        assertEquals(2, urls.size)
+        assertTrue(urls[0] != urls[1])
+    }
+
+    @Test
     fun `no text and no photo is rejected`() = runBlocking {
         var called = false
         val client = GeminiNutritionClient(transport = { _, _ -> called = true; "" })

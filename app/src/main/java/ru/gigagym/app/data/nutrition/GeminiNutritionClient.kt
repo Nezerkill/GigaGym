@@ -90,12 +90,22 @@ class GeminiNutritionClient(
                 put("responseMimeType", "application/json")
             }
         }.toString()
-        val url = "$ENDPOINT?key=$apiKey"
-
-        return runCatching { transport(url, body) }.fold(
-            onSuccess = ::parse,
-            onFailure = { NutritionAnalysis.Failure(it.message ?: "Нет связи с Gemini") },
-        )
+        // Модели Gemini часто переименовывают и отключают. Идём по списку:
+        // быстрая дешёвая модель, затем запасная, если первая недоступна (404).
+        var lastFailure: NutritionAnalysis.Failure? = null
+        for ((index, model) in MODELS.withIndex()) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+            val result = runCatching { transport(url, body) }.fold(
+                onSuccess = ::parse,
+                onFailure = { NutritionAnalysis.Failure(it.message ?: "Нет связи с Gemini") },
+            )
+            if (result is NutritionAnalysis.Success) return result
+            lastFailure = result as NutritionAnalysis.Failure
+            val modelGone = lastFailure.message.contains("404") ||
+                lastFailure.message.contains("not found", ignoreCase = true)
+            if (!modelGone || index == MODELS.lastIndex) break
+        }
+        return lastFailure ?: NutritionAnalysis.Failure("Модель Gemini недоступна")
     }
 
     /** Разбирает ответ Gemini: текст с JSON-массивом лежит в candidates[0].content.parts[0]. */
@@ -133,8 +143,8 @@ class GeminiNutritionClient(
     }
 
     private companion object {
-        const val ENDPOINT =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+        /** Актуальные модели на декабрь 2026: сначала дешёвая, затем запасная. */
+        val MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
     }
 }
 
