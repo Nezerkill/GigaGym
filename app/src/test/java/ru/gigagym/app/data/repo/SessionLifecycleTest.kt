@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.gigagym.app.data.db.AppDatabase
 import ru.gigagym.app.data.db.entity.ExerciseEntity
+import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
@@ -135,6 +136,29 @@ class SessionLifecycleTest {
         val restored = repository.setById(restoredId)!!
         assertEquals(55.0, restored.weightKg, 0.0)
         assertEquals("колено", restored.note)
+    }
+
+    @Test
+    fun nutritionEntriesAreStoredPerDay() = runBlocking {
+        val id = repository.addNutritionEntry(
+            NutritionEntryEntity(
+                epochDay = 100,
+                meal = "BREAKFAST",
+                name = "Овсянка",
+                grams = 250.0,
+                kcal = 150,
+                proteinG = 5.0,
+                fatG = 3.0,
+                carbsG = 25.0,
+            ),
+        )
+
+        assertEquals(1, repository.nutritionEntriesOnce(100).size)
+        assertEquals(0, repository.nutritionEntriesOnce(101).size)
+        assertEquals("Овсянка", repository.nutritionEntriesOnce(100).single().name)
+
+        repository.deleteNutritionEntry(id)
+        assertTrue(repository.nutritionEntriesOnce(100).isEmpty())
     }
 
     @Test

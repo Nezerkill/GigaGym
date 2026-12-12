@@ -147,4 +147,16 @@ object MigrationSql {
     val V5_TO_V6: List<String> = listOf(
         "ALTER TABLE `exercises` ADD COLUMN `progression` TEXT NOT NULL DEFAULT 'DOUBLE'",
     )
+
+    val V6_TO_V7: List<String> = listOf(
+        """
+        CREATE TABLE IF NOT EXISTS `nutrition_entries` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `epochDay` INTEGER NOT NULL,
+            `meal` TEXT NOT NULL DEFAULT 'SNACK', `name` TEXT NOT NULL,
+            `grams` REAL NOT NULL, `kcal` INTEGER NOT NULL, `proteinG` REAL NOT NULL,
+            `fatG` REAL NOT NULL, `carbsG` REAL NOT NULL, `createdAt` INTEGER NOT NULL
+        )
+        """.trimIndent(),
+        "CREATE INDEX IF NOT EXISTS `index_nutrition_entries_epochDay` ON `nutrition_entries` (`epochDay`)",
+    )
 }

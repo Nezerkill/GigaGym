@@ -3,6 +3,7 @@ package ru.gigagym.app.ui.settings
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import ru.gigagym.app.data.nutrition.GeminiKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -164,6 +165,7 @@ class SettingsViewModelTest {
             health = HealthConnectExporter(context, repository),
             context = context,
             updates = updates,
+            geminiKeys = GeminiKeyStore(context),
         )
     }
 

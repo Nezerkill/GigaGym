@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -47,6 +48,8 @@ import ru.gigagym.app.ui.library.ExerciseEditorScreen
 import ru.gigagym.app.ui.library.ExerciseEditorViewModel
 import ru.gigagym.app.ui.library.LibraryScreen
 import ru.gigagym.app.ui.library.LibraryViewModel
+import ru.gigagym.app.ui.nutrition.NutritionScreen
+import ru.gigagym.app.ui.nutrition.NutritionViewModel
 import ru.gigagym.app.ui.onboarding.OnboardingScreen
 import ru.gigagym.app.ui.progress.ProgressScreen
 import ru.gigagym.app.ui.progress.ProgressViewModel
@@ -66,6 +69,7 @@ object Routes {
     const val TODAY = "today"
     const val HISTORY = "history?exerciseId={exerciseId}"
     const val PROGRESS = "progress"
+    const val NUTRITION = "nutrition"
     const val SETTINGS = "settings"
     const val WORKOUT = "workout"
     const val SUMMARY = "summary/{sessionId}"
@@ -95,6 +99,7 @@ private data class Tab(
 private val tabs = listOf(
     Tab(Routes.TODAY, Routes.TODAY, "Сегодня", Icons.Filled.Home),
     Tab(Routes.HISTORY, Routes.history(), "История", Icons.Filled.DateRange),
+    Tab(Routes.NUTRITION, Routes.NUTRITION, "Питание", Icons.Filled.Favorite),
     Tab(Routes.PROGRESS, Routes.PROGRESS, "Прогресс", Icons.Filled.Star),
     Tab(Routes.SETTINGS, Routes.SETTINGS, "Настройки", Icons.Filled.Settings),
 )
@@ -233,6 +238,9 @@ fun GigaGymNav(
                         }
                     },
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
+                    onOpenNutrition = {
+                        navController.navigate(Routes.NUTRITION) { launchSingleTop = true }
+                    },
                 )
             }
 
@@ -299,6 +307,25 @@ fun GigaGymNav(
                     // когда история открыта из карточки упражнения.
                     onBack = if (focusId >= 0) ({ backOrHome() }) else null,
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
+                )
+            }
+
+            composable(Routes.NUTRITION) {
+                val viewModel: NutritionViewModel = viewModel(
+                    factory = appViewModelFactory {
+                        NutritionViewModel(
+                            repository = container.repository,
+                            settings = container.settings,
+                            keyStore = container.geminiKeys,
+                        )
+                    },
+                )
+                NutritionScreen(
+                    viewModel = viewModel,
+                    onBack = null,
+                    onOpenSettings = {
+                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                    },
                 )
             }
 
@@ -379,6 +406,7 @@ fun GigaGymNav(
                             health = container.health,
                             context = context.applicationContext,
                             updates = container.updates,
+                            geminiKeys = container.geminiKeys,
                         )
                     },
                 )

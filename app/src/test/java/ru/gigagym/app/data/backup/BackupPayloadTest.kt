@@ -180,7 +180,7 @@ class BackupPayloadTest {
             json.encodeToString(BackupPayload.serializer(), payload),
         )
 
-        assertEquals(6, decoded.schema)
+        assertEquals(BackupManager.SCHEMA_VERSION, decoded.schema)
         assertEquals(true, decoded.exercises.single().distanceCapable)
         assertEquals(90, decoded.sets[0].durationSeconds)
         assertEquals(25.5, decoded.sets[1].distanceMeters!!, 0.0)

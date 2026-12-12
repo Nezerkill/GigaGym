@@ -36,6 +36,9 @@ data class SettingsState(
     val plateWeightsKg: Set<Double> = setOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25),
     /** Выгружать завершённую тренировку в Health Connect автоматически. */
     val healthAutoExport: Boolean = false,
+    /** Дневная цель по калориям и белку. */
+    val nutritionKcalTarget: Int = 2200,
+    val nutritionProteinTarget: Int = 120,
 ) {
     val programStart: LocalDate
         get() = if (programStartEpochDay > 0) LocalDate.ofEpochDay(programStartEpochDay) else LocalDate.now()

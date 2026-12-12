@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
+import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.PainMarkEntity
@@ -372,5 +373,27 @@ interface BodyMeasurementDao {
     suspend fun allOnce(): List<BodyMeasurementEntity>
 
     @Query("DELETE FROM body_measurements")
+    suspend fun clear()
+}
+
+@Dao
+interface NutritionDao {
+
+    @Query("SELECT * FROM nutrition_entries WHERE epochDay = :epochDay ORDER BY id")
+    fun observeDay(epochDay: Long): Flow<List<NutritionEntryEntity>>
+
+    @Query("SELECT * FROM nutrition_entries WHERE epochDay = :epochDay ORDER BY id")
+    suspend fun dayOnce(epochDay: Long): List<NutritionEntryEntity>
+
+    @Query("SELECT * FROM nutrition_entries ORDER BY epochDay, id")
+    suspend fun allOnce(): List<NutritionEntryEntity>
+
+    @Upsert
+    suspend fun upsert(entry: NutritionEntryEntity): Long
+
+    @Query("DELETE FROM nutrition_entries WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM nutrition_entries")
     suspend fun clear()
 }

@@ -18,6 +18,7 @@ import ru.gigagym.app.data.backup.BackupManager
 import ru.gigagym.app.data.health.HealthAvailability
 import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.model.ThemeMode
+import ru.gigagym.app.data.nutrition.GeminiKeyStore
 import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
@@ -46,7 +47,21 @@ class SettingsViewModel(
     private val health: HealthConnectExporter,
     private val context: Context,
     private val updates: UpdateController,
+    private val geminiKeys: GeminiKeyStore,
 ) : ViewModel() {
+
+    private val _hasGeminiKey = MutableStateFlow(geminiKeys.hasKey)
+    val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
+
+    fun setGeminiKey(value: String) {
+        geminiKeys.set(value)
+        _hasGeminiKey.value = geminiKeys.hasKey
+    }
+
+    fun clearGeminiKey() {
+        geminiKeys.clear()
+        _hasGeminiKey.value = false
+    }
 
     val state: StateFlow<SettingsState> = settings.state
 
@@ -127,6 +142,12 @@ class SettingsViewModel(
 
     fun setHealthAutoExport(value: Boolean) =
         settings.update { it.copy(healthAutoExport = value) }
+
+    fun setNutritionKcalTarget(value: Int) =
+        settings.update { it.copy(nutritionKcalTarget = value.coerceIn(800, 6000)) }
+
+    fun setNutritionProteinTarget(value: Int) =
+        settings.update { it.copy(nutritionProteinTarget = value.coerceIn(20, 400)) }
 
     /** Читает сон/шаги/пульс, подтягивает вес и публикует оценку готовности. */
     fun importHealth() {

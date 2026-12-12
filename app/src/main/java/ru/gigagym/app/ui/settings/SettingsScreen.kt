@@ -27,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -75,6 +77,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val health by viewModel.healthState.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
+    val hasGeminiKey by viewModel.hasGeminiKey.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
@@ -83,6 +86,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     var editWeeks by remember { mutableStateOf(false) }
     var editPlates by remember { mutableStateOf(false) }
     var editTime by remember { mutableStateOf(false) }
+    var editKcal by remember { mutableStateOf(false) }
+    var editProtein by remember { mutableStateOf(false) }
+    var editGeminiKey by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
     // 0 — нет диалога, 1 — первое подтверждение, 2 — окончательное.
     var resetStep by remember { mutableStateOf(0) }
@@ -532,6 +538,33 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                 }
             }
 
+            item { SectionTitle("Питание") }
+            item {
+                AppCard {
+                    ValueRow(
+                        title = "Цель, ккал",
+                        value = state.nutritionKcalTarget.toString(),
+                        onClick = { editKcal = true },
+                    )
+                    ValueRow(
+                        title = "Белок, г",
+                        value = state.nutritionProteinTarget.toString(),
+                        onClick = { editProtein = true },
+                    )
+                    ValueRow(
+                        title = "Ключ Gemini API",
+                        value = if (hasGeminiKey) "задан" else "не задан",
+                        onClick = { editGeminiKey = true },
+                    )
+                    Text(
+                        "Ключ хранится только на устройстве и не попадает в резервную копию. " +
+                            "Оценка еды идёт в Gemini с твоим ключом и твоим лимитом.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
             item { SectionTitle("О приложении") }
             item {
                 AppCard {
@@ -626,6 +659,46 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
             onConfirm = { weights ->
                 editPlates = false
                 viewModel.setPlateWeights(weights)
+            },
+        )
+    }
+    if (editKcal) {
+        numberInputDialog(
+            title = "Цель по калориям",
+            initial = state.nutritionKcalTarget.toDouble(),
+            unit = "ккал",
+            allowDecimal = false,
+            onDismiss = { editKcal = false },
+            onConfirm = {
+                editKcal = false
+                viewModel.setNutritionKcalTarget(it.toInt())
+            },
+        )
+    }
+    if (editProtein) {
+        numberInputDialog(
+            title = "Цель по белку",
+            initial = state.nutritionProteinTarget.toDouble(),
+            unit = "грамм",
+            allowDecimal = false,
+            onDismiss = { editProtein = false },
+            onConfirm = {
+                editProtein = false
+                viewModel.setNutritionProteinTarget(it.toInt())
+            },
+        )
+    }
+    if (editGeminiKey) {
+        GeminiKeyDialog(
+            hasKey = hasGeminiKey,
+            onDismiss = { editGeminiKey = false },
+            onSave = {
+                viewModel.setGeminiKey(it)
+                editGeminiKey = false
+            },
+            onClear = {
+                viewModel.clearGeminiKey()
+                editGeminiKey = false
             },
         )
     }
@@ -1061,6 +1134,53 @@ private fun PlateWeightsDialog(
                 onClick = { onConfirm(weights) },
                 enabled = weights.isNotEmpty(),
             ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+/** Ввод ключа Gemini API: маскируется, хранится вне бэкапа. */
+@Composable
+private fun GeminiKeyDialog(
+    hasKey: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    var value by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ключ Gemini API") },
+        text = {
+            Column {
+                Text(
+                    "Ключ можно получить бесплатно в Google AI Studio. Он останется " +
+                        "на этом устройстве и не попадёт в резервную копию.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it.take(200) },
+                    label = { Text("API key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (hasKey) {
+                    TextButton(onClick = onClear) {
+                        Text("Удалить ключ", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = value.isNotBlank(), onClick = { onSave(value) }) {
+                Text("Сохранить")
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }

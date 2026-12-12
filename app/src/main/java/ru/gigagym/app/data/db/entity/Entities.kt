@@ -313,3 +313,19 @@ data class CardioLogEntity(
     /** Вид кардио: RUN, WALK, BIKE, ROW, OTHER. */
     @ColumnInfo(defaultValue = "'RUN'") val type: String = "RUN",
 )
+
+/** Съеденное за день: макросы уже посчитаны для введённой порции. */
+@Entity(tableName = "nutrition_entries", indices = [Index("epochDay")])
+data class NutritionEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val epochDay: Long,
+    /** Приём пищи: BREAKFAST, LUNCH, DINNER, SNACK. */
+    @ColumnInfo(defaultValue = "'SNACK'") val meal: String = "SNACK",
+    val name: String,
+    val grams: Double = 0.0,
+    val kcal: Int,
+    val proteinG: Double = 0.0,
+    val fatG: Double = 0.0,
+    val carbsG: Double = 0.0,
+    val createdAt: Long = 0,
+)

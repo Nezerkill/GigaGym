@@ -12,6 +12,7 @@ import ru.gigagym.app.data.db.AppDatabase
 import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.db.Migrations
 import ru.gigagym.app.data.media.PhotoStore
+import ru.gigagym.app.data.nutrition.GeminiKeyStore
 import ru.gigagym.app.data.reminder.NotificationChannels
 import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.reminder.GoalReminderScheduler
@@ -54,6 +55,7 @@ class AppContainer(context: Context) {
         store = PrefsRestTimerStore(context),
     )
     val workoutNotifier = WorkoutStatusNotifier(context)
+    val geminiKeys = GeminiKeyStore(context)
 
     private val http = UrlConnectionHttpTransport()
     val updates = UpdateManager(

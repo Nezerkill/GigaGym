@@ -85,6 +85,15 @@ data class TodayUiState(
     val progressText: String get() = "$totalDoneSets/$totalPlannedSets"
 }
 
+/** Итог питания за сегодня для карточки на главном экране. */
+@Immutable
+data class NutritionToday(
+    val kcal: Int = 0,
+    val kcalTarget: Int = 2200,
+    val proteinG: Double = 0.0,
+    val proteinTarget: Int = 120,
+)
+
 class TodayViewModel(
     private val repository: GymRepository,
     private val settings: AppSettings,
@@ -116,6 +125,26 @@ class TodayViewModel(
     /** Окончание отдыха: нужен экрану для сигнала, если уведомление не покажется. */
     private val emptyRestFinished = MutableSharedFlow<Unit>()
     val restFinished: SharedFlow<Unit> = restTimer?.finished ?: emptyRestFinished
+
+    /** Прогресс питания за сегодня для карточки на главном. */
+    val nutritionToday: StateFlow<NutritionToday> = combine(
+        repository.nutritionEntries(LocalDate.now().toEpochDay()),
+        settings.state,
+    ) { entries, settingsState ->
+        NutritionToday(
+            kcal = entries.sumOf { it.kcal },
+            kcalTarget = settingsState.nutritionKcalTarget,
+            proteinG = entries.sumOf { it.proteinG },
+            proteinTarget = settingsState.nutritionProteinTarget,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        NutritionToday(
+            kcalTarget = settings.current.nutritionKcalTarget,
+            proteinTarget = settings.current.nutritionProteinTarget,
+        ),
+    )
 
     init {
         refreshHealth()

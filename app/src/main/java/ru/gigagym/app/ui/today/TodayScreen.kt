@@ -85,8 +85,10 @@ fun TodayScreen(
     onResumeWorkout: (Long) -> Unit,
     onFinishedSession: (Long?) -> Unit,
     onOpenExercise: (Long) -> Unit,
+    onOpenNutrition: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val nutritionToday by viewModel.nutritionToday.collectAsStateWithLifecycle()
     val healthSnapshot by viewModel.healthSnapshot.collectAsStateWithLifecycle()
     val restAlerts by viewModel.restAlerts.collectAsStateWithLifecycle()
     val weightNotice by viewModel.weightNotice.collectAsStateWithLifecycle()
@@ -195,6 +197,10 @@ fun TodayScreen(
                     selected = state.selectedDay,
                     onSelect = viewModel::selectDay,
                 )
+            }
+
+            item {
+                NutritionTodayCard(nutrition = nutritionToday, onClick = onOpenNutrition)
             }
 
             item {
@@ -625,5 +631,31 @@ private fun playRestTone(context: Context) {
     runCatching {
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
         RingtoneManager.getRingtone(context, uri)?.play()
+    }
+}
+
+/** Краткий прогресс по калориям и белку за сегодня со ссылкой на дневник. */
+@Composable
+private fun NutritionTodayCard(nutrition: NutritionToday, onClick: () -> Unit) {
+    AppCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Питание сегодня", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${nutrition.kcal} / ${nutrition.kcalTarget} ккал",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    "Белок ${nutrition.proteinG.format()} / ${nutrition.proteinTarget} г",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "Открыть",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }

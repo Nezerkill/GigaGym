@@ -214,6 +214,16 @@ class MigrationTest {
         assertSchemaMatches(schema(6))
     }
 
+    @Test
+    fun `миграция 6 в 7 создаёт таблицу питания`() {
+        createSchema(schema(6))
+
+        MigrationSql.V6_TO_V7.forEach(::exec)
+
+        assertEquals(0, count("nutrition_entries"))
+        assertSchemaMatches(schema(7))
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun migrationV3ToV4(): List<String> {
         val field = MigrationSql::class.java.getDeclaredField("V3_TO_V4")

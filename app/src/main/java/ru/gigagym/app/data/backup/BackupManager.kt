@@ -15,6 +15,7 @@ import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalEntity
 import ru.gigagym.app.data.db.entity.GoalStatusHistoryEntity
 import ru.gigagym.app.data.db.entity.GoalTestEntity
+import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.PainMarkEntity
 import ru.gigagym.app.data.db.entity.SessionEntity
 import ru.gigagym.app.data.db.entity.SessionExerciseEntity
@@ -138,6 +139,23 @@ data class BodyWeightDto(val id: Long, val epochDay: Long, val kg: Double)
 /** Виды кардио, которые понимает интерфейс и импорт. */
 val CARDIO_TYPES = listOf("RUN", "WALK", "BIKE", "ROW", "OTHER")
 
+/** Приёмы пищи дневника питания. */
+val NUTRITION_MEALS = setOf("BREAKFAST", "LUNCH", "DINNER", "SNACK")
+
+@Serializable
+data class NutritionDto(
+    val id: Long,
+    val epochDay: Long,
+    val meal: String = "SNACK",
+    val name: String,
+    val grams: Double = 0.0,
+    val kcal: Int = 0,
+    val proteinG: Double = 0.0,
+    val fatG: Double = 0.0,
+    val carbsG: Double = 0.0,
+    val createdAt: Long = 0,
+)
+
 @Serializable
 data class CardioDto(
     val id: Long,
@@ -238,6 +256,8 @@ data class BackupPayload(
     val goalStatusHistory: List<GoalStatusHistoryDto> = emptyList(),
     /** Настройки пользователя; null в старых бэкапах — тогда ничего не применяется. */
     val settings: SettingsState? = null,
+    /** Дневник питания; пусто в старых бэкапах. */
+    val nutrition: List<NutritionDto> = emptyList(),
 )
 
 data class ImportResult(
@@ -368,6 +388,20 @@ class BackupManager(
             },
             bodyWeights = db.metricsDao().weightsOnce().map {
                 BodyWeightDto(it.id, it.epochDay, it.kg)
+            },
+            nutrition = db.nutritionDao().allOnce().map {
+                NutritionDto(
+                    id = it.id,
+                    epochDay = it.epochDay,
+                    meal = it.meal,
+                    name = it.name,
+                    grams = it.grams,
+                    kcal = it.kcal,
+                    proteinG = it.proteinG,
+                    fatG = it.fatG,
+                    carbsG = it.carbsG,
+                    createdAt = it.createdAt,
+                )
             },
             cardio = db.metricsDao().cardioOnce().map {
                 CardioDto(it.id, it.epochDay, it.distanceKm, it.durationSec, it.avgPulse, it.note, it.type)
@@ -639,6 +673,20 @@ class BackupManager(
             )
         }
         val bodyMeasurements = measurements.values.toList()
+        val nutrition = payload.nutrition.map {
+            NutritionEntryEntity(
+                id = it.id,
+                epochDay = it.epochDay,
+                meal = it.meal.takeIf { meal -> meal in NUTRITION_MEALS } ?: "SNACK",
+                name = it.name.take(120),
+                grams = it.grams.coerceIn(0.0, 10_000.0),
+                kcal = it.kcal.coerceIn(0, 20_000),
+                proteinG = it.proteinG.coerceIn(0.0, 2_000.0),
+                fatG = it.fatG.coerceIn(0.0, 2_000.0),
+                carbsG = it.carbsG.coerceIn(0.0, 2_000.0),
+                createdAt = it.createdAt,
+            )
+        }
 
         db.withTransaction {
             db.goalDao().clearTests()
@@ -655,6 +703,7 @@ class BackupManager(
             db.exerciseDao().clear()
             db.metricsDao().clearWeights()
             db.metricsDao().clearCardio()
+            db.nutritionDao().clear()
 
             db.exerciseDao().insertAll(exercises)
             templates.forEach { db.templateDao().upsertTemplate(it) }
@@ -670,6 +719,7 @@ class BackupManager(
             criteria.forEach { db.goalDao().upsertCriterion(it) }
             goalTests.forEach { db.goalDao().upsertTest(it) }
             statusHistory.forEach { db.goalDao().insertStatusHistory(it) }
+            nutrition.forEach { db.nutritionDao().upsert(it) }
         }
 
         // The data is already committed; a rescheduling failure must not be
@@ -744,7 +794,7 @@ class BackupManager(
          * 5 — цели, критерии, замеры, ручные тесты, история статусов, секунды и метры.
          * 6 — необязательный блок настроек пользователя.
          */
-        const val SCHEMA_VERSION = 6
+        const val SCHEMA_VERSION = 7
         private val GOAL_STATUSES = setOf("ACTIVE", "ACHIEVED", "DEFERRED")
         private val MEASUREMENT_TYPES = setOf("CHEST", "WAIST", "ARM")
         private const val MAX_PHOTO_BYTES = 8L * 1024 * 1024

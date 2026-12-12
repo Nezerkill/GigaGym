@@ -12,6 +12,7 @@ import ru.gigagym.app.data.db.entity.GoalEntity
 import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalStatusHistoryEntity
 import ru.gigagym.app.data.db.entity.GoalTestEntity
+import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.PainMarkEntity
 import ru.gigagym.app.data.db.entity.SessionEntity
 import ru.gigagym.app.data.db.entity.SessionExerciseEntity
@@ -60,6 +61,7 @@ class GymRepository(
     private val metricsDao = db.metricsDao()
     private val goalDao = db.goalDao()
     private val bodyMeasurementDao = db.bodyMeasurementDao()
+    private val nutritionDao = db.nutritionDao()
     private val seedMutex = Mutex()
     private val painToggleMutex = Mutex()
 
@@ -328,6 +330,7 @@ class GymRepository(
             exerciseDao.clear()
             metricsDao.clearWeights()
             metricsDao.clearCardio()
+            nutritionDao.clear()
 
             val exercises = seedCatalog(System.currentTimeMillis())
             val byName = exerciseDao.allOnce().associateBy { it.name }
@@ -819,6 +822,27 @@ class GymRepository(
     }
 
     suspend fun sessionById(id: Long): SessionWithData? = sessionDao.withData(id)
+
+    // ---------------------------------------------------------- питание
+
+    fun nutritionEntries(epochDay: Long): Flow<List<NutritionEntryEntity>> =
+        nutritionDao.observeDay(epochDay)
+
+    suspend fun nutritionEntriesOnce(epochDay: Long): List<NutritionEntryEntity> =
+        nutritionDao.dayOnce(epochDay)
+
+    suspend fun addNutritionEntry(entry: NutritionEntryEntity): Long {
+        val id = nutritionDao.upsert(entry)
+        notifyChanged()
+        return id
+    }
+
+    suspend fun deleteNutritionEntry(id: Long) {
+        nutritionDao.delete(id)
+        notifyChanged()
+    }
+
+    suspend fun clearNutrition() = nutritionDao.clear()
 
     // ---------------------------------------------------------- метрики
 
