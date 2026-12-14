@@ -24,46 +24,53 @@ app/src/main/java/ru/gigagym/app/
 │   ├── repo/                GymRepository (единая точка данных), HistoryMapper,
 │   │                        GoalObservationMapper (источники → ряды критериев)
 │   ├── backup/              BackupManager: JSON-бэкап/импорт и CSV
-│   ├── seed/                ExerciseSeed (встроенный каталог), ProgramSeed (готовые программы)
+│   ├── seed/                ExerciseSeed, ExerciseSeedExtra, ExerciseSeedExtra2
+│   │                        (351 упражнение), ProgramSeed (готовые программы)
 │   ├── settings/            AppSettings (StateFlow<SettingsState>)
 │   ├── media/               PhotoStore (фото файлами, в БД — пути),
 │   │                        ExerciseMedia (встроенные public-domain фото)
-│   ├── reminder/            AlarmManager-напоминания, каналы, boot-receiver,
-│   │                        RestTimer (состояние отдыха) + RestTimerController
-│   │                        (будильник и уведомление-отсчёт)
-│   ├── health/              HealthConnectExporter (только запись тренировок и веса)
+│   ├── nutrition/           GeminiKeyStore (Android Keystore AES/GCM),
+│   │                        GeminiNutritionClient (оценка еды по тексту/фото)
+│   ├── reminder/            ExactAlarms, AlarmManager-напоминания, каналы,
+│   │                        boot-receiver, WorkoutStatusNotifier, RestTimer +
+│   │                        RestTimerController (будильник и уведомление-отсчёт)
+│   ├── health/              HealthConnectExporter (запись тренировок/веса и
+│   │                        чтение сна, шагов, пульса покоя и веса)
 │   ├── update/              проверка GitHub Releases, загрузка и проверка APK,
 │   │                        системный установщик, кэш в отдельных prefs
-│   └── model/               Enums: MuscleGroup, Equipment, RirLevel, ThemeMode
-├── domain/                  чистая логика: Schedule, Streak, Metrics, PlateCalculator,
-│                            WeightSuggestionEngine, WorkoutDomain; goals/ —
+│   └── model/               Enums: MuscleGroup, Equipment, RirLevel, Progression, ThemeMode
+├── domain/                  чистая логика: Schedule, Streak, Metrics (e1RM, ACWR),
+│                            PlateCalculator, WeightSuggestionEngine, WarmupCalculator,
+│                            PlanGenerator, PainTracking, WorkoutDomain; goals/ —
 │                            GoalProgressCalculator, BodyMeasurementMapper
 ├── ui/
-│   ├── navigation/          Routes + GigaGymNav (нижние вкладки, все маршруты)
+│   ├── navigation/          Routes + GigaGymNav (5 нижних вкладок, все маршруты)
 │   ├── AppSupport.kt        rememberAppContainer(), appViewModelFactory()
-│   ├── today/               главный экран: день, прогресс, старт,
-│   │                        интерактивная карта мышц (MuscleBodyDiagram,
-│   │                        MuscleSheet) с добавлением в программу
-│   ├── workout/             запись подходов, отдых, замена, пропуск, итог тренировки
-│   ├── schedule/            дни недели, состав и порядок упражнений
+│   ├── today/               главный экран: день, прогресс, питание, готовность,
+│   │                        интерактивная карта мышц (MuscleBodyDiagram, MuscleSheet)
+│   ├── workout/             запись подходов, отдых, разминка, замена, пропуск, итог
+│   ├── schedule/            дни недели, суперсеты, генератор плана, состав и порядок
 │   ├── library/             база, карточка, выбор, редактор упражнения
-│   ├── history/             календарь, сессии, график упражнения
-│   ├── progress/            рекорды, вес тела, объём, серия, кардио, обхваты, «Цели»
+│   ├── history/             календарь, список с поиском, сессии, график упражнения
+│   ├── nutrition/           дневник питания (ручной ввод + оценка Gemini по тексту/фото)
+│   ├── progress/            рекорды, вес тела, объём, ACWR, серия, кардио, обхваты, «Цели»
 │   ├── goals/               список, карточка и редактор целей, критерии, ручные тесты
-│   ├── settings/            тема, отдых, напоминания, разгрузка, экспорт/импорт,
-│   │                        Health Connect
+│   ├── settings/            тема, Material You, отдых, напоминания, разгрузка,
+│   │                        ключ Gemini, экспорт/импорт, Health Connect, обновления
 │   ├── widget/              AppWidgetProvider «Сегодня» на RemoteViews
 │   ├── health/              rationale-активность для разрешений Health Connect
-│   ├── onboarding/          первый запуск: дни + стартовая программа
+│   ├── onboarding/          первый запуск: дни, стартовая программа или импорт бэкапа
 │   ├── components/          общие Compose-компоненты и графики
-│   └── theme/               светлая/тёмная схемы, типографика
+│   ├── util/                общие диалоги (Dialogs.kt)
+│   └── theme/               светлая/тёмная схемы, Material You, типографика
 └── util/                    русские даты и время (Dates.kt), склонения (Plural.kt)
 ```
 
 ## Поток данных
 
 `AppContainer` создаёт `AppDatabase`, `GymRepository`, `AppSettings`,
-`PhotoStore`, `ReminderScheduler`, `BackupManager`, `HealthConnectExporter`,
+`PhotoStore`, `ReminderScheduler`, `GoalReminderScheduler`, `BackupManager`,
+`HealthConnectExporter`, `RestTimer`, `WorkoutStatusNotifier`, `GeminiKeyStore`,
 `UrlConnectionHttpTransport` и `UpdateManager`.
 Экраны получают контейнер через `rememberAppContainer()` и создают ViewModel
 через `viewModel(factory = appViewModelFactory { ... })`.
@@ -77,7 +84,7 @@ app/src/main/java/ru/gigagym/app/
 `onDataChanged` → `WidgetUpdater.request()`, поэтому виджет обновляется без
 фонового сервиса.
 
-## Модель данных (Room, версия 6)
+## Модель данных (Room, версия 7)
 
 - `exercises` — каталог; `isCustom`, `isTimed`, `isArchived`, `distanceCapable`
   (переноска может хранить метры), фото-пути, шаг веса, диапазон повторов,
@@ -102,17 +109,20 @@ app/src/main/java/ru/gigagym/app/
 - `pain_marks` хранит отметки зон боли по упражнению и дате. Поток и
   переключение отметок доступны через `GymRepository`; доменная логика
   повторяющейся зоны находится в `PainTracking`.
+- `nutrition_entries` хранит записи дневника питания по дате (`epochDay`),
+  приёму пищи (`BREAKFAST`/`LUNCH`/`DINNER`/`SNACK`), граммам, калориям и БЖУ.
 - Миграции обязательны с первой версии: `Migrations.ALL`, SQL в `MigrationSql.kt`,
   экспортированные схемы в `app/schemas`. Тест: `MigrationTest` (все переходы
-  v1→v2 … v5→v6).
-- JSON-бэкап: схема 6, все сущности + архивные шаблоны, метки боли, цели,
-  критерии, ручные тесты, обхваты, `durationSeconds`/`distanceMeters` и
-  `distanceCapable`; фото передаются в base64 и восстанавливаются в приватную
-  папку. Импорт транзакционный, проверяет схему и порядок FK: сначала чистятся
-  тесты/критерии/цели, затем восстанавливаются упражнения, сессии и подходы,
-  обхваты, цели, критерии и тесты; ссылки на отсутствующие упражнения/цели
-  отбрасываются. Schema 6 добавляет необязательные настройки приложения;
-  старые payload schema 4/5 читаются через defaults.
+  v1→v2 … v6→v7 и сквозная цепочка v1→v7).
+- JSON-бэкап: схема 7, все сущности + архивные шаблоны, метки боли, цели,
+  критерии, ручные тесты, обхваты, дневник питания (`nutrition`),
+  `durationSeconds`/`distanceMeters` и `distanceCapable`; фото передаются в
+  base64 и восстанавливаются в приватную папку. Импорт транзакционный, проверяет
+  схему и порядок FK, дедуплицирует уникальные ключи и откатывает временные фото
+  при ошибке; ссылки на отсутствующие упражнения/цели отбрасываются. Schema 6
+  добавила необязательные настройки приложения, schema 7 — дневник питания;
+  старые payload schema 4/5/6 читаются через defaults. Ключ Gemini API в бэкап
+  не попадает.
 
 ## Ключевая логика
 
@@ -206,13 +216,13 @@ app/src/main/java/ru/gigagym/app/
 ## Навигация
 
 `Routes`: onboarding, today (вкладка), workout, summary/{sessionId}, history
-(вкладка, `?exerciseId=`), progress (вкладка), goals, goal/{goalId},
-goalEdit/{goalId} (0 — новая), settings (вкладка), schedule, library,
-exercise/{id}, exerciseEdit/{id} (0 — новое).
+(вкладка, `?exerciseId=`), nutrition (вкладка), progress (вкладка), goals,
+goal/{goalId}, goalEdit/{goalId} (0 — новая), settings (вкладка), schedule,
+library, exercise/{id}, exerciseEdit/{id} (0 — новое).
 
-Нижние вкладки видны только на today/history/progress/settings. Экраны
-возвращают результат через колбэки, навигацию знает только `GigaGymNav`.
-Клик по вкладке: `navigate(target) { popUpTo(start); launchSingleTop }`
+Нижние вкладки видны только на today/history (без фильтра упражнения)/nutrition/progress/settings.
+Экраны возвращают результат через колбэки, навигацию знает только `GigaGymNav`.
+Клик по вкладке: `navigate(target) { popUpTo(Routes.TODAY); launchSingleTop }`
 без `saveState/restoreState` — с ними стартовая вкладка маппилась на
 выталкиваемый нетабовый стек (summary/exercise) и `restoreState`
 возвращал пользователя на него вместо вкладки.
@@ -256,10 +266,12 @@ exercise/{id}, exerciseEdit/{id} (0 — новое).
 ```
 
 Покрыто тестами: подсказка веса, день недели/смена недели, серия недель,
-миграции Room (все переходы v1→v6), калькулятор блинов, метрики, JSON-бэкап
-schema 6, 5 и 4, сброс всех данных с повторным сидом, пропуск упражнения, прогресс/условия/агрегация
-целей, маппинг источников, правила напоминаний и интеграция Room+repository
-(реактивный прогресс, автоархивация, возобновление, ручные тесты, обхваты и
-кардио), обновления (парсинг версий и релиза, GitHub-источник, кэш, машина
-состояний и троттлинг, загрузка/отмена, digest и установщик). Новую доменную
-логику добавлять с тестами. `lintDebug` должен проходить без ошибок.
+миграции Room (все переходы v1→v7 и сквозная v1→v7), калькулятор блинов,
+разминка, генератор плана, метрики/ACWR, JSON-бэкап schema 7, 6, 5 и 4, сброс
+всех данных с повторным сидом, пропуск упражнения, питание и Gemini-клиент,
+прогресс/условия/агрегация целей, маппинг источников, правила напоминаний,
+таймер отдыха и интеграция Room+repository (реактивный прогресс, автоархивация,
+возобновление, ручные тесты, обхваты и кардио), обновления (парсинг версий и
+релиза, GitHub-источник, кэш, машина состояний и троттлинг, загрузка/отмена,
+digest и установщик). Новую доменную логику добавлять с тестами. `lintDebug`
+должен проходить без ошибок.

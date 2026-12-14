@@ -113,6 +113,9 @@ interface TemplateDao {
     @Query("SELECT * FROM template_exercises WHERE templateId = :templateId ORDER BY sortOrder")
     suspend fun items(templateId: Long): List<TemplateExerciseEntity>
 
+    @Query("SELECT * FROM template_exercises ORDER BY templateId, sortOrder")
+    suspend fun allItemsOnce(): List<TemplateExerciseEntity>
+
     @Query("SELECT * FROM template_exercises WHERE id = :id")
     suspend fun item(id: Long): TemplateExerciseEntity?
 
@@ -226,6 +229,9 @@ interface SessionDao {
 
     @Query("DELETE FROM set_logs WHERE id = :id")
     suspend fun deleteSet(id: Long)
+
+    @Query("SELECT * FROM session_exercises ORDER BY sessionId, sortOrder")
+    suspend fun allSessionExercisesOnce(): List<SessionExerciseEntity>
 
     @Query("SELECT * FROM set_logs ORDER BY loggedAt DESC")
     suspend fun allSetsOnce(): List<SetLogEntity>

@@ -35,6 +35,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.model.Progression
@@ -53,7 +57,7 @@ import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.util.ConfirmDialog
-import ru.gigagym.app.ui.util.photoSourceDialog
+import ru.gigagym.app.ui.util.PhotoSourceDialog
 import java.io.File
 
 /**
@@ -70,25 +74,28 @@ fun ExerciseEditorScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val scope = rememberCoroutineScope()
     var showExitDialog by remember { mutableStateOf(false) }
     var photoDialogFor by remember { mutableStateOf<PhotoTarget?>(null) }
-    var pickerTarget by remember { mutableStateOf<PhotoTarget?>(null) }
-    var pendingCameraTarget by remember { mutableStateOf<PhotoTarget?>(null) }
-    var cameraFile by remember { mutableStateOf<File?>(null) }
+    var pickerTargetName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraTargetName by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val target = pickerTarget
+        val target = pickerTargetName?.let { runCatching { PhotoTarget.valueOf(it) }.getOrNull() }
+        pickerTargetName = null
         if (uri != null && target != null) viewModel.setPhoto(uri, target)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        val target = pendingCameraTarget
-        val file = cameraFile
+        val target = pendingCameraTargetName?.let { runCatching { PhotoTarget.valueOf(it) }.getOrNull() }
+        val file = cameraFilePath?.let(::File)
+        pendingCameraTargetName = null
+        cameraFilePath = null
         if (success && target != null && file != null) {
             viewModel.saveCapturedPhoto(file, target)
-        } else {
-            file?.delete()
+        } else if (file != null) {
+            scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
         }
-        pendingCameraTarget = null
     }
 
     fun requestBack() {
@@ -261,7 +268,12 @@ fun ExerciseEditorScreen(
                         Switch(
                             checked = exercise.isTimed,
                             onCheckedChange = { timed ->
-                                viewModel.update { it.copy(isTimed = timed) }
+                                viewModel.update {
+                                    it.copy(
+                                        isTimed = timed,
+                                        distanceCapable = if (timed) it.distanceCapable else false,
+                                    )
+                                }
                             },
                         )
                     }
@@ -360,17 +372,23 @@ fun ExerciseEditorScreen(
             PhotoTarget.MACHINE -> state.exercise?.machinePhotoPath != null
             PhotoTarget.TECHNIQUE -> state.exercise?.techniquePhotoPath != null
         }
-        photoSourceDialog(
+        PhotoSourceDialog(
             onDismiss = { photoDialogFor = null },
             onGallery = {
-                pickerTarget = target
+                pickerTargetName = target.name
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onCamera = {
-                pendingCameraTarget = target
+                pendingCameraTargetName = target.name
                 val file = cameraFileFor(context)
-                cameraFile = file
-                camera.launch(cameraUri(context, file))
+                cameraFilePath = file.absolutePath
+                runCatching { camera.launch(cameraUri(context, file)) }
+                    .onFailure {
+                        scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
+                        cameraFilePath = null
+                        pendingCameraTargetName = null
+                        scope.launch { snackbarHostState.showSnackbar("Камера недоступна") }
+                    }
             },
             onDelete = if (hasPhoto) ({ viewModel.clearPhoto(target) }) else null,
         )

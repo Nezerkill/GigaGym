@@ -101,4 +101,18 @@ class WarmupCalculatorTest {
         assertTrue(!WarmupCalculator.needsWarmup(Equipment.MACHINE, MuscleGroup.CALVES, false))
         assertTrue(!WarmupCalculator.needsWarmup(Equipment.BARBELL, MuscleGroup.LEGS, true))
     }
+
+    @Test
+    fun `разминочный подход никогда не равен рабочему весу`() {
+        val sets = WarmupCalculator.sets(
+            workingWeightKg = 30.0,
+            stepKg = 2.5,
+            minWeightKg = 20.0,
+            includeBar = true,
+            loadStepKg = 10.0,
+        )
+
+        assertTrue(sets.all { it.weightKg < 30.0 })
+        assertEquals(listOf(20.0), sets.map { it.weightKg })
+    }
 }

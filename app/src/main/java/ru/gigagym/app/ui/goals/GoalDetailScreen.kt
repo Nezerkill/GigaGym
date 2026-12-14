@@ -124,8 +124,7 @@ fun GoalDetailScreen(
                     TextButton(
                         onClick = {
                             confirmDelete = false
-                            viewModel.delete()
-                            onBack()
+                            viewModel.delete(onDeleted = onBack)
                         },
                     ) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
                 },

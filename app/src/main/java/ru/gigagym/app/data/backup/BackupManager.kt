@@ -2,7 +2,10 @@ package ru.gigagym.app.data.backup
 
 import android.util.Log
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -282,6 +285,8 @@ data class ImportResult(
 class BackupManager(
     private val db: AppDatabase,
     private val photos: PhotoStore,
+    /** Общая блокировка с сидингом каталога, чтобы импорт и автосид не пересекались. */
+    private val catalogLock: Mutex? = null,
     /** Called after a successful import commits, outside the database transaction. */
     private val onImported: suspend () -> Unit = {},
 ) {
@@ -292,23 +297,49 @@ class BackupManager(
         ignoreUnknownKeys = true
     }
 
-    suspend fun exportPayload(settings: SettingsState? = null): BackupPayload = db.withTransaction {
-        val exercises = db.exerciseDao().allOnce()
-        val templates = db.templateDao().allTemplatesOnce()
-        val items = templates.flatMap { db.templateDao().items(it.id) }
-        val sessions = db.sessionDao().allOnce()
-        val sessionExercises = sessions.flatMap { session ->
-            db.sessionDao().withData(session.id)?.sessionExercises.orEmpty()
+    private data class ExportSnapshot(
+        val exercises: List<ExerciseEntity>,
+        val templates: List<WorkoutTemplateEntity>,
+        val items: List<TemplateExerciseEntity>,
+        val sessions: List<SessionEntity>,
+        val sessionExercises: List<SessionExerciseEntity>,
+        val sets: List<SetLogEntity>,
+        val bodyWeights: List<BodyWeightEntity>,
+        val nutrition: List<NutritionEntryEntity>,
+        val cardio: List<CardioLogEntity>,
+        val painMarks: List<PainMarkEntity>,
+        val goals: List<GoalEntity>,
+        val criteria: List<GoalCriterionEntity>,
+        val bodyMeasurements: List<BodyMeasurementEntity>,
+        val goalTests: List<GoalTestEntity>,
+        val statusHistory: List<GoalStatusHistoryEntity>,
+    )
+
+    suspend fun exportPayload(settings: SettingsState? = null): BackupPayload {
+        // Сначала быстро снимаем согласованный снимок таблиц в одной транзакции без N+1,
+        // а чтение фото и Base64-кодирование делаем уже вне транзакции SQLite.
+        val snap = db.withTransaction {
+            ExportSnapshot(
+                exercises = db.exerciseDao().allOnce(),
+                templates = db.templateDao().allTemplatesOnce(),
+                items = db.templateDao().allItemsOnce(),
+                sessions = db.sessionDao().allOnce(),
+                sessionExercises = db.sessionDao().allSessionExercisesOnce(),
+                sets = db.sessionDao().allSetsOnce(),
+                bodyWeights = db.metricsDao().weightsOnce(),
+                nutrition = db.nutritionDao().allOnce(),
+                cardio = db.metricsDao().cardioOnce(),
+                painMarks = db.exerciseDao().painMarksOnce(),
+                goals = db.goalDao().goalsOnce(),
+                criteria = db.goalDao().criteriaOnce(),
+                bodyMeasurements = db.bodyMeasurementDao().allOnce(),
+                goalTests = db.goalDao().testsOnce(),
+                statusHistory = db.goalDao().statusHistoryOnce(),
+            )
         }
-        val sets = db.sessionDao().allSetsOnce()
-        val goals = db.goalDao().goalsOnce()
-        val criteria = db.goalDao().criteriaOnce()
-        val goalTests = db.goalDao().testsOnce()
-        val statusHistory = db.goalDao().statusHistoryOnce()
-        val bodyMeasurements = db.bodyMeasurementDao().allOnce()
-        BackupPayload(
+        return BackupPayload(
             exportedAt = System.currentTimeMillis(),
-            exercises = exercises.map {
+            exercises = snap.exercises.map {
                 ExerciseDto(
                     id = it.id,
                     name = it.name,
@@ -332,10 +363,10 @@ class BackupManager(
                     progression = it.progression.name,
                 )
             },
-            templates = templates.map {
+            templates = snap.templates.map {
                 TemplateDto(it.id, it.name, it.dayOfWeek, it.sortOrder, it.isArchived)
             },
-            templateItems = items.map {
+            templateItems = snap.items.map {
                 TemplateItemDto(
                     id = it.id,
                     templateId = it.templateId,
@@ -350,10 +381,10 @@ class BackupManager(
                     startWeightKg = it.startWeightKg,
                 )
             },
-            sessions = sessions.map {
+            sessions = snap.sessions.map {
                 SessionDto(it.id, it.startedAt, it.finishedAt, it.templateId, it.title, it.note, it.dayOfWeek, it.feeling)
             },
-            sessionExercises = sessionExercises.map {
+            sessionExercises = snap.sessionExercises.map {
                 SessionExerciseDto(
                     id = it.id,
                     sessionId = it.sessionId,
@@ -368,7 +399,7 @@ class BackupManager(
                     isSkipped = it.isSkipped,
                 )
             },
-            sets = sets.map {
+            sets = snap.sets.map {
                 SetDto(
                     id = it.id,
                     sessionId = it.sessionId,
@@ -386,10 +417,10 @@ class BackupManager(
                     distanceMeters = it.distanceMeters,
                 )
             },
-            bodyWeights = db.metricsDao().weightsOnce().map {
+            bodyWeights = snap.bodyWeights.map {
                 BodyWeightDto(it.id, it.epochDay, it.kg)
             },
-            nutrition = db.nutritionDao().allOnce().map {
+            nutrition = snap.nutrition.map {
                 NutritionDto(
                     id = it.id,
                     epochDay = it.epochDay,
@@ -403,13 +434,13 @@ class BackupManager(
                     createdAt = it.createdAt,
                 )
             },
-            cardio = db.metricsDao().cardioOnce().map {
+            cardio = snap.cardio.map {
                 CardioDto(it.id, it.epochDay, it.distanceKm, it.durationSec, it.avgPulse, it.note, it.type)
             },
-            painMarks = db.exerciseDao().painMarksOnce().map {
+            painMarks = snap.painMarks.map {
                 PainMarkDto(it.id, it.exerciseId, it.epochDay, it.zone, it.createdAt)
             },
-            goals = goals.map {
+            goals = snap.goals.map {
                 GoalDto(
                     id = it.id,
                     title = it.title,
@@ -425,7 +456,7 @@ class BackupManager(
                     lastReviewedEpochDay = it.lastReviewedEpochDay,
                 )
             },
-            goalCriteria = criteria.map {
+            goalCriteria = snap.criteria.map {
                 GoalCriterionDto(
                     id = it.id,
                     goalId = it.goalId,
@@ -441,13 +472,13 @@ class BackupManager(
                     unit = it.unit,
                 )
             },
-            bodyMeasurements = bodyMeasurements.map {
+            bodyMeasurements = snap.bodyMeasurements.map {
                 BodyMeasurementDto(it.id, it.epochDay, it.type, it.centimeters)
             },
-            goalTests = goalTests.map {
+            goalTests = snap.goalTests.map {
                 GoalTestDto(it.id, it.criterionId, it.epochDay, it.value, it.comment, it.feeling, it.pain)
             },
-            goalStatusHistory = statusHistory.map {
+            goalStatusHistory = snap.statusHistory.map {
                 GoalStatusHistoryDto(it.id, it.goalId, it.status, it.epochDay)
             },
             settings = settings,
@@ -459,7 +490,13 @@ class BackupManager(
     }
 
     suspend fun importJson(text: String): ImportResult =
-        withContext(Dispatchers.IO) { importJsonOnIo(text) }
+        withContext(Dispatchers.IO) {
+            if (catalogLock != null) {
+                catalogLock.withLock { importJsonOnIo(text) }
+            } else {
+                importJsonOnIo(text)
+            }
+        }
 
     private suspend fun importJsonOnIo(text: String): ImportResult {
         val payload = runCatching {
@@ -476,256 +513,310 @@ class BackupManager(
             return ImportResult(false, error = "В файле нет упражнений — импорт отменён, данные не изменены")
         }
 
-        val exerciseIds = payload.exercises.map { it.id }.toSet()
-        val templateIds = payload.templates.map { it.id }.toSet()
-        val sessionIds = payload.sessions.map { it.id }.toSet()
+        val createdPhotos = mutableListOf<String>()
+        val existingPhotos = db.exerciseDao().allOnce()
+            .flatMap { listOfNotNull(it.machinePhotoPath, it.techniquePhotoPath) }
+            .toSet()
 
-        val exercises = payload.exercises.map { dto ->
-            ExerciseEntity(
-                id = dto.id,
-                name = dto.name.take(120),
-                muscleGroup = runCatching { MuscleGroup.valueOf(dto.muscleGroup) }.getOrDefault(MuscleGroup.CORE),
-                equipment = runCatching { Equipment.valueOf(dto.equipment) }.getOrDefault(Equipment.OTHER),
-                weightStepKg = dto.weightStepKg.coerceIn(0.25, 50.0),
-                repMin = dto.repMin.coerceIn(1, 600),
-                repMax = dto.repMax.coerceIn(dto.repMin.coerceAtLeast(1), 600),
-                restSeconds = dto.restSeconds.coerceIn(10, 900),
-                instructions = dto.instructions,
-                machinePhotoPath = dto.machinePhotoBase64?.let(::restorePhoto)
-                    ?: photos.file(dto.machinePhotoPath)?.absolutePath,
-                techniquePhotoPath = dto.techniquePhotoBase64?.let(::restorePhoto)
-                    ?: photos.file(dto.techniquePhotoPath)?.absolutePath,
-                isCustom = dto.isCustom,
-                barWeightKg = dto.barWeightKg,
-                isTimed = dto.isTimed,
-                isArchived = dto.isArchived,
-                createdAt = dto.createdAt,
-                distanceCapable = dto.distanceCapable,
-                progression = runCatching { Progression.valueOf(dto.progression) }
-                    .getOrDefault(Progression.DOUBLE),
-            )
-        }
-        val templates = payload.templates.map {
-            WorkoutTemplateEntity(it.id, it.name.take(120), it.dayOfWeek?.takeIf { d -> d in 1..7 }, it.sortOrder, it.isArchived)
-        }
-        val items = payload.templateItems.filter { it.templateId in templateIds && it.exerciseId in exerciseIds }.map {
-            TemplateExerciseEntity(
-                id = it.id,
-                templateId = it.templateId,
-                exerciseId = it.exerciseId,
-                sortOrder = it.sortOrder,
-                sets = it.sets.coerceIn(1, 20),
-                repMin = it.repMin.coerceIn(1, 600),
-                repMax = it.repMax.coerceIn(it.repMin.coerceAtLeast(1), 600),
-                note = it.note,
-                supersetGroup = it.supersetGroup,
-                restSeconds = it.restSeconds,
-                startWeightKg = it.startWeightKg,
-            )
-        }
-        val sessions = payload.sessions.map {
-            SessionEntity(
-                id = it.id,
-                startedAt = it.startedAt,
-                finishedAt = it.finishedAt,
-                templateId = it.templateId?.takeIf { t -> t in templateIds },
-                title = it.title.take(120),
-                note = it.note,
-                dayOfWeek = it.dayOfWeek?.takeIf { d -> d in 1..7 },
-                feeling = it.feeling,
-            )
-        }
-        val sessionExercises = payload.sessionExercises
-            .filter { it.sessionId in sessionIds && it.exerciseId in exerciseIds }
-            .map {
-                SessionExerciseEntity(
-                    id = it.id,
-                    sessionId = it.sessionId,
-                    exerciseId = it.exerciseId,
-                    sortOrder = it.sortOrder,
-                    plannedSets = it.plannedSets.coerceIn(1, 20),
-                    repMin = it.repMin.coerceIn(1, 600),
-                    repMax = it.repMax.coerceIn(1, 600),
-                    note = it.note,
-                    supersetGroup = it.supersetGroup,
-                    replacedFromExerciseId = it.replacedFromExerciseId,
-                    isSkipped = it.isSkipped,
+        fun restoreTrackedPhoto(base64: String): String? =
+            restorePhoto(base64)?.also { createdPhotos += it }
+
+        val exercises: List<ExerciseEntity>
+        val sessions: List<SessionEntity>
+        val sets: List<SetLogEntity>
+        val goals: List<GoalEntity>
+        val bodyMeasurements: List<BodyMeasurementEntity>
+        try {
+            val uniqueExerciseDtos = payload.exercises.distinctBy { it.id }
+            val exerciseIds = uniqueExerciseDtos.map { it.id }.toSet()
+            val uniqueTemplateDtos = payload.templates.distinctBy { it.id }
+            val templateIds = uniqueTemplateDtos.map { it.id }.toSet()
+            val uniqueSessionDtos = payload.sessions.distinctBy { it.id }
+            val sessionIds = uniqueSessionDtos.map { it.id }.toSet()
+
+            exercises = uniqueExerciseDtos.map { dto ->
+                val minReps = dto.repMin.coerceIn(1, 600)
+                val maxReps = dto.repMax.coerceIn(minReps, 600)
+                ExerciseEntity(
+                    id = dto.id,
+                    name = dto.name.take(120),
+                    muscleGroup = runCatching { MuscleGroup.valueOf(dto.muscleGroup) }.getOrDefault(MuscleGroup.CORE),
+                    equipment = runCatching { Equipment.valueOf(dto.equipment) }.getOrDefault(Equipment.OTHER),
+                    weightStepKg = dto.weightStepKg.finiteOr(2.5, 0.25, 50.0),
+                    repMin = minReps,
+                    repMax = maxReps,
+                    restSeconds = dto.restSeconds.coerceIn(10, 900),
+                    instructions = dto.instructions,
+                    machinePhotoPath = dto.machinePhotoBase64?.let(::restoreTrackedPhoto)
+                        ?: photos.file(dto.machinePhotoPath)?.absolutePath,
+                    techniquePhotoPath = dto.techniquePhotoBase64?.let(::restoreTrackedPhoto)
+                        ?: photos.file(dto.techniquePhotoPath)?.absolutePath,
+                    isCustom = dto.isCustom,
+                    barWeightKg = dto.barWeightKg.finiteIn(0.0, 100.0),
+                    isTimed = dto.isTimed,
+                    isArchived = dto.isArchived,
+                    createdAt = dto.createdAt,
+                    distanceCapable = dto.distanceCapable,
+                    progression = runCatching { Progression.valueOf(dto.progression) }
+                        .getOrDefault(Progression.DOUBLE),
                 )
             }
-        val sessionExerciseIds = sessionExercises.map { it.id }.toSet()
-        val sets = payload.sets
-            .filter { it.sessionId in sessionIds && it.exerciseId in exerciseIds }
-            .map {
-                SetLogEntity(
+            val templates = uniqueTemplateDtos.map {
+                WorkoutTemplateEntity(it.id, it.name.take(120), it.dayOfWeek?.takeIf { d -> d in 1..7 }, it.sortOrder, it.isArchived)
+            }
+            val items = payload.templateItems
+                .filter { it.templateId in templateIds && it.exerciseId in exerciseIds }
+                .distinctBy { it.id }
+                .map {
+                    val minReps = it.repMin.coerceIn(1, 600)
+                    val maxReps = it.repMax.coerceIn(minReps, 600)
+                    TemplateExerciseEntity(
+                        id = it.id,
+                        templateId = it.templateId,
+                        exerciseId = it.exerciseId,
+                        sortOrder = it.sortOrder,
+                        sets = it.sets.coerceIn(1, 20),
+                        repMin = minReps,
+                        repMax = maxReps,
+                        note = it.note,
+                        supersetGroup = it.supersetGroup,
+                        restSeconds = it.restSeconds?.coerceIn(10, 900),
+                        startWeightKg = it.startWeightKg.finiteIn(0.0, 2000.0),
+                    )
+                }
+            sessions = uniqueSessionDtos.map {
+                SessionEntity(
                     id = it.id,
-                    sessionId = it.sessionId,
-                    exerciseId = it.exerciseId,
-                    setNumber = it.setNumber.coerceIn(0, 999),
-                    weightKg = it.weightKg.coerceIn(0.0, 2000.0),
-                    reps = it.reps.coerceIn(0, 3600),
-                    rir = it.rir?.let { name -> RirLevel.entries.firstOrNull { r -> r.name == name } },
-                    isWarmup = it.isWarmup,
-                    isCompleted = it.isCompleted,
-                    loggedAt = it.loggedAt,
-                    sessionExerciseId = it.sessionExerciseId?.takeIf { id -> id in sessionExerciseIds },
+                    startedAt = it.startedAt,
+                    finishedAt = it.finishedAt,
+                    templateId = it.templateId?.takeIf { t -> t in templateIds },
+                    title = it.title.take(120),
                     note = it.note,
-                    durationSeconds = it.durationSeconds?.coerceIn(0, 86_400),
-                    distanceMeters = it.distanceMeters?.takeIf { value -> value.isFinite() }?.coerceIn(0.0, 100_000.0),
+                    dayOfWeek = it.dayOfWeek?.takeIf { d -> d in 1..7 },
+                    feeling = it.feeling,
                 )
             }
-        val weights = payload.bodyWeights.map { BodyWeightEntity(it.id, it.epochDay, it.kg.coerceIn(20.0, 400.0)) }
-        val cardio = payload.cardio.map {
-            CardioLogEntity(
-                id = it.id,
-                epochDay = it.epochDay,
-                distanceKm = it.distanceKm.coerceIn(0.0, 1000.0),
-                durationSec = it.durationSec.coerceIn(0, 86400),
-                avgPulse = it.avgPulse,
-                note = it.note,
-                type = it.type.takeIf { type -> type in CARDIO_TYPES } ?: "RUN",
-            )
-        }
-        val painMarks = payload.painMarks
-            .filter { it.exerciseId in exerciseIds && PainTracking.parseZone(it.zone) != null }
-            .map {
-                PainMarkEntity(
+            val sessionExercises = payload.sessionExercises
+                .filter { it.sessionId in sessionIds && it.exerciseId in exerciseIds }
+                .distinctBy { it.id }
+                .map {
+                    val minReps = it.repMin.coerceIn(1, 600)
+                    val maxReps = it.repMax.coerceIn(minReps, 600)
+                    SessionExerciseEntity(
+                        id = it.id,
+                        sessionId = it.sessionId,
+                        exerciseId = it.exerciseId,
+                        sortOrder = it.sortOrder,
+                        plannedSets = it.plannedSets.coerceIn(1, 20),
+                        repMin = minReps,
+                        repMax = maxReps,
+                        note = it.note,
+                        supersetGroup = it.supersetGroup,
+                        replacedFromExerciseId = it.replacedFromExerciseId,
+                        isSkipped = it.isSkipped,
+                    )
+                }
+            val sessionExerciseIds = sessionExercises.map { it.id }.toSet()
+            sets = payload.sets
+                .filter { it.sessionId in sessionIds && it.exerciseId in exerciseIds }
+                .distinctBy { it.id }
+                .map {
+                    SetLogEntity(
+                        id = it.id,
+                        sessionId = it.sessionId,
+                        exerciseId = it.exerciseId,
+                        setNumber = it.setNumber.coerceIn(0, 999),
+                        weightKg = it.weightKg.finiteOr(0.0, 0.0, 2000.0),
+                        reps = it.reps.coerceIn(0, 3600),
+                        rir = it.rir?.let { name -> RirLevel.entries.firstOrNull { r -> r.name == name } },
+                        isWarmup = it.isWarmup,
+                        isCompleted = it.isCompleted,
+                        loggedAt = it.loggedAt,
+                        sessionExerciseId = it.sessionExerciseId?.takeIf { id -> id in sessionExerciseIds },
+                        note = it.note,
+                        durationSeconds = it.durationSeconds?.coerceIn(0, 86_400),
+                        distanceMeters = it.distanceMeters.finiteIn(0.0, 100_000.0),
+                    )
+                }
+            val weightsByDay = LinkedHashMap<Long, BodyWeightEntity>()
+            payload.bodyWeights.forEach { dto ->
+                val kg = dto.kg.finiteIn(20.0, 400.0) ?: return@forEach
+                weightsByDay[dto.epochDay] = BodyWeightEntity(dto.id, dto.epochDay, kg)
+            }
+            val weights = weightsByDay.values.toList()
+            val cardio = payload.cardio.distinctBy { it.id }.map {
+                CardioLogEntity(
                     id = it.id,
-                    exerciseId = it.exerciseId,
                     epochDay = it.epochDay,
-                    zone = it.zone,
+                    distanceKm = it.distanceKm.finiteOr(0.0, 0.0, 1000.0),
+                    durationSec = it.durationSec.coerceIn(0, 86400),
+                    avgPulse = it.avgPulse?.coerceIn(30, 250),
+                    note = it.note,
+                    type = it.type.takeIf { type -> type in CARDIO_TYPES } ?: "RUN",
+                )
+            }
+            val painByKey = LinkedHashMap<Triple<Long, Long, String>, PainMarkEntity>()
+            payload.painMarks
+                .filter { it.exerciseId in exerciseIds && PainTracking.parseZone(it.zone) != null }
+                .forEach { dto ->
+                    painByKey[Triple(dto.exerciseId, dto.epochDay, dto.zone)] = PainMarkEntity(
+                        id = dto.id,
+                        exerciseId = dto.exerciseId,
+                        epochDay = dto.epochDay,
+                        zone = dto.zone,
+                        createdAt = dto.createdAt,
+                    )
+                }
+            val painMarks = painByKey.values.toList()
+            goals = payload.goals.distinctBy { it.id }.mapNotNull { dto ->
+                if (dto.status !in GOAL_STATUSES) return@mapNotNull null
+                if (GoalAggregation.entries.none { it.name == dto.progressAggregation }) return@mapNotNull null
+                GoalEntity(
+                    id = dto.id,
+                    title = dto.title.take(200),
+                    description = dto.description.take(2_000),
+                    startEpochDay = dto.startEpochDay,
+                    deadlineEpochDay = dto.deadlineEpochDay,
+                    status = dto.status,
+                    note = dto.note.take(2_000),
+                    progressAggregation = dto.progressAggregation,
+                    achievedAtEpochDay = dto.achievedAtEpochDay,
+                    remindersEnabled = dto.remindersEnabled,
+                    reminderIntervalDays = dto.reminderIntervalDays.coerceIn(1, 3_650),
+                    lastReviewedEpochDay = dto.lastReviewedEpochDay,
+                )
+            }
+            val goalIds = goals.mapTo(mutableSetOf()) { it.id }
+            val criteria = payload.goalCriteria.distinctBy { it.id }.mapNotNull { dto ->
+                if (dto.goalId !in goalIds) return@mapNotNull null
+                if (GoalCriterionType.entries.none { it.name == dto.type }) return@mapNotNull null
+                if (GoalCondition.entries.none { it.name == dto.condition }) return@mapNotNull null
+                if (GoalUnit.entries.none { it.name == dto.unit }) return@mapNotNull null
+                if (dto.exerciseId != null && dto.exerciseId !in exerciseIds) return@mapNotNull null
+                GoalCriterionEntity(
+                    id = dto.id,
+                    goalId = dto.goalId,
+                    type = dto.type,
+                    exerciseId = dto.exerciseId,
+                    metricKey = dto.metricKey.take(80),
+                    condition = dto.condition,
+                    targetWeightKg = dto.targetWeightKg.finiteIn(0.0, 2_000.0),
+                    targetQuantity = dto.targetQuantity.finiteIn(0.0, 100_000.0),
+                    targetSets = dto.targetSets?.coerceIn(0, 1_000),
+                    targetValue = dto.targetValue.finiteIn(-1_000_000.0, 1_000_000.0),
+                    targetRangeMax = dto.targetRangeMax.finiteIn(-1_000_000.0, 1_000_000.0),
+                    unit = dto.unit,
+                )
+            }
+            val criterionIds = criteria.mapTo(mutableSetOf()) { it.id }
+            val goalTests = payload.goalTests
+                .filter { it.criterionId in criterionIds }
+                .distinctBy { it.id }
+                .map {
+                    GoalTestEntity(
+                        id = it.id,
+                        criterionId = it.criterionId,
+                        epochDay = it.epochDay,
+                        value = it.value.takeIf { value -> value.isFinite() } ?: 0.0,
+                        comment = it.comment,
+                        feeling = it.feeling,
+                        pain = it.pain,
+                    )
+                }
+            val statusHistory = payload.goalStatusHistory
+                .filter { it.goalId in goalIds && it.status in GOAL_STATUSES }
+                .distinctBy { it.id }
+                .map {
+                    GoalStatusHistoryEntity(
+                        id = it.id,
+                        goalId = it.goalId,
+                        status = it.status,
+                        epochDay = it.epochDay,
+                    )
+                }
+            val measurements = LinkedHashMap<Pair<Long, String>, BodyMeasurementEntity>()
+            payload.bodyMeasurements.forEach { dto ->
+                if (dto.type !in MEASUREMENT_TYPES) return@forEach
+                val centimeters = dto.centimeters.finiteIn(0.0, 500.0) ?: return@forEach
+                measurements[dto.epochDay to dto.type] = BodyMeasurementEntity(
+                    id = dto.id,
+                    epochDay = dto.epochDay,
+                    type = dto.type,
+                    centimeters = centimeters,
+                )
+            }
+            bodyMeasurements = measurements.values.toList()
+            val nutrition = payload.nutrition.distinctBy { it.id }.map {
+                NutritionEntryEntity(
+                    id = it.id,
+                    epochDay = it.epochDay,
+                    meal = it.meal.takeIf { meal -> meal in NUTRITION_MEALS } ?: "SNACK",
+                    name = it.name.take(120),
+                    grams = it.grams.finiteOr(0.0, 0.0, 10_000.0),
+                    kcal = it.kcal.coerceIn(0, 20_000),
+                    proteinG = it.proteinG.finiteOr(0.0, 0.0, 2_000.0),
+                    fatG = it.fatG.finiteOr(0.0, 0.0, 2_000.0),
+                    carbsG = it.carbsG.finiteOr(0.0, 0.0, 2_000.0),
                     createdAt = it.createdAt,
                 )
             }
-        val goals = payload.goals.mapNotNull { dto ->
-            if (dto.status !in GOAL_STATUSES) return@mapNotNull null
-            if (GoalAggregation.entries.none { it.name == dto.progressAggregation }) return@mapNotNull null
-            GoalEntity(
-                id = dto.id,
-                title = dto.title.take(200),
-                description = dto.description.take(2_000),
-                startEpochDay = dto.startEpochDay,
-                deadlineEpochDay = dto.deadlineEpochDay,
-                status = dto.status,
-                note = dto.note.take(2_000),
-                progressAggregation = dto.progressAggregation,
-                achievedAtEpochDay = dto.achievedAtEpochDay,
-                remindersEnabled = dto.remindersEnabled,
-                reminderIntervalDays = dto.reminderIntervalDays.coerceIn(1, 3_650),
-                lastReviewedEpochDay = dto.lastReviewedEpochDay,
-            )
-        }
-        val goalIds = goals.mapTo(mutableSetOf()) { it.id }
-        val criteria = payload.goalCriteria.mapNotNull { dto ->
-            if (dto.goalId !in goalIds) return@mapNotNull null
-            if (GoalCriterionType.entries.none { it.name == dto.type }) return@mapNotNull null
-            if (GoalCondition.entries.none { it.name == dto.condition }) return@mapNotNull null
-            if (GoalUnit.entries.none { it.name == dto.unit }) return@mapNotNull null
-            if (dto.exerciseId != null && dto.exerciseId !in exerciseIds) return@mapNotNull null
-            GoalCriterionEntity(
-                id = dto.id,
-                goalId = dto.goalId,
-                type = dto.type,
-                exerciseId = dto.exerciseId,
-                metricKey = dto.metricKey.take(80),
-                condition = dto.condition,
-                targetWeightKg = dto.targetWeightKg.finiteIn(0.0, 2_000.0),
-                targetQuantity = dto.targetQuantity.finiteIn(0.0, 100_000.0),
-                targetSets = dto.targetSets?.coerceIn(0, 1_000),
-                targetValue = dto.targetValue.finiteIn(-1_000_000.0, 1_000_000.0),
-                targetRangeMax = dto.targetRangeMax.finiteIn(-1_000_000.0, 1_000_000.0),
-                unit = dto.unit,
-            )
-        }
-        val criterionIds = criteria.mapTo(mutableSetOf()) { it.id }
-        val goalTests = payload.goalTests
-            .filter { it.criterionId in criterionIds }
-            .map {
-                GoalTestEntity(
-                    id = it.id,
-                    criterionId = it.criterionId,
-                    epochDay = it.epochDay,
-                    value = it.value.takeIf { value -> value.isFinite() } ?: 0.0,
-                    comment = it.comment,
-                    feeling = it.feeling,
-                    pain = it.pain,
-                )
+
+            db.withTransaction {
+                db.goalDao().clearTests()
+                db.goalDao().clearStatusHistory()
+                db.goalDao().clearCriteria()
+                db.goalDao().clearGoals()
+                db.bodyMeasurementDao().clear()
+                db.sessionDao().clearSets()
+                db.sessionDao().clearSessionExercises()
+                db.sessionDao().clearSessions()
+                db.templateDao().clearItems()
+                db.templateDao().clearTemplates()
+                db.exerciseDao().clearPainMarks()
+                db.exerciseDao().clear()
+                db.metricsDao().clearWeights()
+                db.metricsDao().clearCardio()
+                db.nutritionDao().clear()
+
+                db.exerciseDao().insertAll(exercises)
+                templates.forEach { db.templateDao().upsertTemplate(it) }
+                items.forEach { db.templateDao().upsertItem(it) }
+                sessions.forEach { db.sessionDao().upsertSession(it) }
+                sessionExercises.forEach { db.sessionDao().upsertSessionExercise(it) }
+                sets.forEach { db.sessionDao().upsertSet(it) }
+                weights.forEach { db.metricsDao().upsertWeight(it) }
+                cardio.forEach { db.metricsDao().upsertCardio(it) }
+                painMarks.forEach { db.exerciseDao().upsertPainMark(it) }
+                bodyMeasurements.forEach { db.bodyMeasurementDao().upsert(it) }
+                goals.forEach { db.goalDao().upsertGoal(it) }
+                criteria.forEach { db.goalDao().upsertCriterion(it) }
+                goalTests.forEach { db.goalDao().upsertTest(it) }
+                statusHistory.forEach { db.goalDao().insertStatusHistory(it) }
+                nutrition.forEach { db.nutritionDao().upsert(it) }
             }
-        val statusHistory = payload.goalStatusHistory
-            .filter { it.goalId in goalIds && it.status in GOAL_STATUSES }
-            .map {
-                GoalStatusHistoryEntity(
-                    id = it.id,
-                    goalId = it.goalId,
-                    status = it.status,
-                    epochDay = it.epochDay,
-                )
-            }
-        val measurements = LinkedHashMap<Pair<Long, String>, BodyMeasurementEntity>()
-        payload.bodyMeasurements.forEach { dto ->
-            if (dto.type !in MEASUREMENT_TYPES) return@forEach
-            val centimeters = dto.centimeters.takeIf { value -> value.isFinite() }?.coerceIn(0.0, 500.0)
-                ?: return@forEach
-            measurements[dto.epochDay to dto.type] = BodyMeasurementEntity(
-                id = dto.id,
-                epochDay = dto.epochDay,
-                type = dto.type,
-                centimeters = centimeters,
-            )
-        }
-        val bodyMeasurements = measurements.values.toList()
-        val nutrition = payload.nutrition.map {
-            NutritionEntryEntity(
-                id = it.id,
-                epochDay = it.epochDay,
-                meal = it.meal.takeIf { meal -> meal in NUTRITION_MEALS } ?: "SNACK",
-                name = it.name.take(120),
-                grams = it.grams.coerceIn(0.0, 10_000.0),
-                kcal = it.kcal.coerceIn(0, 20_000),
-                proteinG = it.proteinG.coerceIn(0.0, 2_000.0),
-                fatG = it.fatG.coerceIn(0.0, 2_000.0),
-                carbsG = it.carbsG.coerceIn(0.0, 2_000.0),
-                createdAt = it.createdAt,
-            )
+        } catch (cancelled: CancellationException) {
+            createdPhotos.forEach(photos::delete)
+            throw cancelled
+        } catch (failure: Exception) {
+            createdPhotos.forEach(photos::delete)
+            return ImportResult(false, error = "Не удалось импортировать бэкап: ${failure.message}")
         }
 
-        db.withTransaction {
-            db.goalDao().clearTests()
-            db.goalDao().clearStatusHistory()
-            db.goalDao().clearCriteria()
-            db.goalDao().clearGoals()
-            db.bodyMeasurementDao().clear()
-            db.sessionDao().clearSets()
-            db.sessionDao().clearSessionExercises()
-            db.sessionDao().clearSessions()
-            db.templateDao().clearItems()
-            db.templateDao().clearTemplates()
-            db.exerciseDao().clearPainMarks()
-            db.exerciseDao().clear()
-            db.metricsDao().clearWeights()
-            db.metricsDao().clearCardio()
-            db.nutritionDao().clear()
-
-            db.exerciseDao().insertAll(exercises)
-            templates.forEach { db.templateDao().upsertTemplate(it) }
-            items.forEach { db.templateDao().upsertItem(it) }
-            sessions.forEach { db.sessionDao().upsertSession(it) }
-            sessionExercises.forEach { db.sessionDao().upsertSessionExercise(it) }
-            sets.forEach { db.sessionDao().upsertSet(it) }
-            weights.forEach { db.metricsDao().upsertWeight(it) }
-            cardio.forEach { db.metricsDao().upsertCardio(it) }
-            painMarks.forEach { db.exerciseDao().upsertPainMark(it) }
-            bodyMeasurements.forEach { db.bodyMeasurementDao().upsert(it) }
-            goals.forEach { db.goalDao().upsertGoal(it) }
-            criteria.forEach { db.goalDao().upsertCriterion(it) }
-            goalTests.forEach { db.goalDao().upsertTest(it) }
-            statusHistory.forEach { db.goalDao().insertStatusHistory(it) }
-            nutrition.forEach { db.nutritionDao().upsert(it) }
-        }
+        // Удаляем прежние фото, на которые импортированная база больше не ссылается.
+        val referencedPhotos = exercises
+            .flatMap { listOfNotNull(it.machinePhotoPath, it.techniquePhotoPath) }
+            .toSet()
+        (existingPhotos - referencedPhotos).forEach(photos::delete)
 
         // The data is already committed; a rescheduling failure must not be
         // reported as a failed import. The next boot reschedules reminders.
-        runCatching { onImported() }
-            .onFailure { Log.w("BackupManager", "Post-import rescheduling failed", it) }
+        try {
+            onImported()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("BackupManager", "Post-import rescheduling failed", failure)
+        }
 
         return ImportResult(
             success = true,
@@ -745,7 +836,7 @@ class BackupManager(
         val date = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("Дата;Тренировка;Упражнение;Подход;Вес, кг;Повторы;Запас;Разминка;Заметка\n")
+        sb.append("Дата;Тренировка;Упражнение;Подход;Вес, кг;Повторы;Секунды;Дистанция, м;Запас;Разминка;Заметка\n")
         sets.forEach { set ->
             val session = sessions[set.sessionId]
             val exercise = exercises[set.exerciseId]
@@ -758,6 +849,8 @@ class BackupManager(
             sb.append(';').append(set.setNumber)
             sb.append(';').append(set.weightKg.toString().replace('.', ','))
             sb.append(';').append(set.reps)
+            sb.append(';').append(set.durationSeconds?.toString() ?: "")
+            sb.append(';').append(set.distanceMeters?.toString()?.replace('.', ',') ?: "")
             sb.append(';').append(set.rir?.label ?: "")
             sb.append(';').append(if (set.isWarmup) "да" else "нет")
             sb.append(';').append(csv(set.note))
@@ -767,12 +860,24 @@ class BackupManager(
     }
 
     private fun csv(value: String): String {
-        val clean = value.replace('\n', ' ').replace(';', ',')
-        return clean
+        val clean = value
+            .replace("\r\n", " ")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace(';', ',')
+            .replace('"', '\'')
+        return if (clean.isNotEmpty() && clean[0] in charArrayOf('=', '+', '-', '@', '\t')) {
+            "'$clean"
+        } else {
+            clean
+        }
     }
 
     private fun Double?.finiteIn(min: Double, max: Double): Double? =
         this?.takeIf { it.isFinite() }?.coerceIn(min, max)
+
+    private fun Double.finiteOr(fallback: Double, min: Double, max: Double): Double =
+        if (isFinite()) coerceIn(min, max) else fallback
 
     private fun encodePhoto(path: String?): String? = photos.file(path)
         ?.takeIf { it.length() in 1..MAX_PHOTO_BYTES }
@@ -793,6 +898,7 @@ class BackupManager(
         /**
          * 5 — цели, критерии, замеры, ручные тесты, история статусов, секунды и метры.
          * 6 — необязательный блок настроек пользователя.
+         * 7 — дневник питания (`nutrition`).
          */
         const val SCHEMA_VERSION = 7
         private val GOAL_STATUSES = setOf("ACTIVE", "ACHIEVED", "DEFERRED")

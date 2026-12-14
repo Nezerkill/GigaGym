@@ -39,7 +39,7 @@ import ru.gigagym.app.util.Dates
 import java.time.LocalDate
 
 @Composable
-fun finishWorkoutDialog(
+fun FinishWorkoutDialog(
     onDismiss: () -> Unit,
     onConfirm: (note: String, feeling: String) -> Unit,
 ) {
@@ -109,7 +109,7 @@ fun ConfirmDialog(
 }
 
 @Composable
-fun numberInputDialog(
+fun NumberInputDialog(
     title: String,
     initial: Double?,
     unit: String,
@@ -161,7 +161,7 @@ fun numberInputDialog(
 }
 
 @Composable
-fun photoSourceDialog(
+fun PhotoSourceDialog(
     onDismiss: () -> Unit,
     onGallery: () -> Unit,
     onCamera: () -> Unit,

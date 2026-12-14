@@ -13,26 +13,35 @@ class PhotoStore(private val context: Context) {
     private val dir: File
         get() = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
 
-    fun saveFromUri(uri: Uri): String? = runCatching {
+    fun saveFromUri(uri: Uri): String? {
         val target = File(dir, "${UUID.randomUUID()}.jpg")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        target.absolutePath
-    }.getOrNull()
+        return runCatching {
+            val stream = context.contentResolver.openInputStream(uri) ?: return null
+            stream.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            target.absolutePath
+        }.onFailure { runCatching { target.delete() } }.getOrNull()
+    }
 
-    fun saveFromFile(file: File): String? = runCatching {
+    fun saveFromFile(file: File): String? {
         val target = File(dir, "${UUID.randomUUID()}.jpg")
-        file.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-        target.absolutePath
-    }.getOrNull()
+        return runCatching {
+            file.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            target.absolutePath
+        }.onFailure { runCatching { target.delete() } }.getOrNull()
+    }
 
     /** Восстанавливает фото из бэкапа (JSON хранит его в base64). */
-    fun saveBytes(bytes: ByteArray): String? = runCatching {
+    fun saveBytes(bytes: ByteArray): String? {
         val target = File(dir, "${UUID.randomUUID()}.jpg")
-        target.writeBytes(bytes)
-        target.absolutePath
-    }.getOrNull()
+        return runCatching {
+            target.writeBytes(bytes)
+            target.absolutePath
+        }.onFailure { runCatching { target.delete() } }.getOrNull()
+    }
 
     /**
      * Возвращает файл, только если он лежит внутри приватной папки фото.
@@ -57,6 +66,4 @@ class PhotoStore(private val context: Context) {
     fun clearAll() {
         dir.listFiles()?.forEach { file -> runCatching { file.delete() } }
     }
-
-    fun newCameraFile(): File = File(dir, "camera_${System.currentTimeMillis()}.jpg")
 }

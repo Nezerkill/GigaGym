@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +42,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
@@ -66,7 +70,7 @@ import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.TextAction
-import ru.gigagym.app.ui.util.numberInputDialog
+import ru.gigagym.app.ui.util.NumberInputDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
@@ -91,7 +95,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     var editGeminiKey by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
     // 0 — нет диалога, 1 — первое подтверждение, 2 — окончательное.
-    var resetStep by remember { mutableStateOf(0) }
+    var resetStep by remember { mutableIntStateOf(0) }
     var showLicenses by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -207,6 +211,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                                 label = { Text(mode.label) },
                             )
                         }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Spacer(Modifier.height(8.dp))
+                        SwitchRow(
+                            title = "Цвета обоев (Material You)",
+                            subtitle = "По умолчанию используется фирменная зелёная палитра",
+                            checked = state.dynamicColor,
+                            onCheckedChange = viewModel::setDynamicColor,
+                        )
                     }
                 }
             }
@@ -615,7 +628,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     }
 
     if (editRest) {
-        numberInputDialog(
+        NumberInputDialog(
             title = "Отдых по умолчанию",
             initial = state.defaultRestSeconds.toDouble(),
             unit = "секунд",
@@ -628,7 +641,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
         )
     }
     if (editStep) {
-        numberInputDialog(
+        NumberInputDialog(
             title = "Шаг веса",
             initial = state.defaultStepKg,
             unit = "кг",
@@ -640,7 +653,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
         )
     }
     if (editWeeks) {
-        numberInputDialog(
+        NumberInputDialog(
             title = "Разгрузка каждые",
             initial = state.deloadWeeks.toDouble(),
             unit = "недель",
@@ -663,7 +676,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
         )
     }
     if (editKcal) {
-        numberInputDialog(
+        NumberInputDialog(
             title = "Цель по калориям",
             initial = state.nutritionKcalTarget.toDouble(),
             unit = "ккал",
@@ -676,7 +689,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
         )
     }
     if (editProtein) {
-        numberInputDialog(
+        NumberInputDialog(
             title = "Цель по белку",
             initial = state.nutritionProteinTarget.toDouble(),
             unit = "грамм",
@@ -1000,7 +1013,7 @@ private const val GITHUB_URL = "https://github.com/Nezerkill/GigaGym"
 
 private fun openLink(context: Context, url: String, viewModel: SettingsViewModel) {
     val opened = runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
     }.isSuccess
     if (!opened) viewModel.notify("Не удалось открыть ссылку")
 }
@@ -1008,12 +1021,12 @@ private fun openLink(context: Context, url: String, viewModel: SettingsViewModel
 private fun openHealthConnectStore(context: Context, viewModel: SettingsViewModel) {
     val packageId = "com.google.android.apps.healthdata"
     val opened = runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageId")))
+        context.startActivity(Intent(Intent.ACTION_VIEW, "market://details?id=$packageId".toUri()))
     }.isSuccess || runCatching {
         context.startActivity(
             Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("https://play.google.com/store/apps/details?id=$packageId"),
+                "https://play.google.com/store/apps/details?id=$packageId".toUri(),
             ),
         )
     }.isSuccess
@@ -1095,6 +1108,7 @@ private fun ReminderTimeDialog(
 
 private val PLATE_OPTIONS = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25, 0.5, 0.25)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlateWeightsDialog(
     initial: Set<Double>,
@@ -1113,19 +1127,19 @@ private fun PlateWeightsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                (PLATE_OPTIONS + initial).distinct().sortedDescending().chunked(5).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { plate ->
-                            FilterChip(
-                                selected = plate in weights,
-                                onClick = {
-                                    weights = if (plate in weights) weights - plate else weights + plate
-                                },
-                                label = { Text(plate.format()) },
-                            )
-                        }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    (PLATE_OPTIONS + initial).distinct().sortedDescending().forEach { plate ->
+                        FilterChip(
+                            selected = plate in weights,
+                            onClick = {
+                                weights = if (plate in weights) weights - plate else weights + plate
+                            },
+                            label = { Text(plate.format()) },
+                        )
                     }
-                    Spacer(Modifier.height(4.dp))
                 }
             }
         },

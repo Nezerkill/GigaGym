@@ -54,7 +54,9 @@ object GoalObservationMapper {
                 }
                 value?.let { GoalObservation(row.epochDay.toInt(), it) }
             }
-            "MANUAL_TEST" -> tests.sortedWith(compareBy<GoalTestEntity> { it.epochDay }.thenBy { it.id })
+            "MANUAL_TEST" -> tests
+                .filter { it.criterionId == criterion.id }
+                .sortedWith(compareBy<GoalTestEntity> { it.epochDay }.thenBy { it.id })
                 .map { GoalObservation(it.epochDay.toInt(), it.value) }
             else -> emptyList()
         }
@@ -76,23 +78,37 @@ object GoalObservationMapper {
         }
         return sessions.asSequence()
             .filter { it.session.finishedAt != null }
+            .sortedBy { it.session.startedAt }
             .mapNotNull { session ->
                 val rows = session.workingSets.filter { row ->
                     row.exerciseId == exerciseId && quantity(row, expectedMode) != null
                 }
-                val counted = criterion.targetWeightKg?.let { target ->
+                if (rows.isEmpty()) return@mapNotNull null
+                val atTarget = criterion.targetWeightKg?.let { target ->
                     rows.filter { it.weightKg >= target }
                 } ?: rows
-                if (counted.isEmpty()) return@mapNotNull null
+                val counted = if (atTarget.isNotEmpty()) {
+                    atTarget
+                } else {
+                    val maxWeight = rows.maxOf { it.weightKg }
+                    rows.filter { it.weightKg >= maxWeight - 0.001 }
+                }
+                val targetSets = criterion.targetSets?.takeIf { it > 0 }
+                val selected = if (targetSets != null && counted.size > targetSets) {
+                    counted.sortedByDescending { quantity(it, expectedMode) ?: 0.0 }.take(targetSets)
+                } else {
+                    counted
+                }
                 val date = Instant.ofEpochMilli(session.session.startedAt)
                     .atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt()
-                val quantity = counted.mapNotNull { quantity(it, expectedMode) }.minOrNull() ?: return@mapNotNull null
+                val quantity = selected.mapNotNull { quantity(it, expectedMode) }.minOrNull()
+                    ?: return@mapNotNull null
                 GoalObservation(
                     epochDay = date,
                     value = quantity,
-                    weightKg = counted.minOfOrNull { it.weightKg },
+                    weightKg = selected.minOfOrNull { it.weightKg },
                     quantity = quantity,
-                    sets = counted.size,
+                    sets = selected.size,
                 )
             }
             .toList()
@@ -108,6 +124,7 @@ object GoalObservationMapper {
         if (exercise.isTimed) return emptyList()
         return sessions.asSequence()
             .filter { it.session.finishedAt != null }
+            .sortedBy { it.session.startedAt }
             .mapNotNull { session ->
                 val best = session.workingSets.asSequence()
                     .filter { it.exerciseId == exerciseId && it.durationSeconds == null && it.distanceMeters == null }

@@ -3,7 +3,9 @@ package ru.gigagym.app.ui.today
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -11,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -101,7 +104,11 @@ class TodayViewModel(
     /** Нужны, чтобы завершение тренировки с этого экрана гасило отдых и уведомление. */
     private val restTimer: RestTimer? = null,
     private val workoutNotifier: WorkoutStatusNotifier? = null,
+    private val appScope: CoroutineScope? = null,
 ) : ViewModel() {
+
+    private val selectedDay = MutableStateFlow<Int>(LocalDate.now().dayOfWeek.value)
+    private val today = MutableStateFlow(LocalDate.now())
 
     private val _healthSnapshot = MutableStateFlow<HealthSnapshot?>(null)
     val healthSnapshot: StateFlow<HealthSnapshot?> = _healthSnapshot.asStateFlow()
@@ -127,8 +134,9 @@ class TodayViewModel(
     val restFinished: SharedFlow<Unit> = restTimer?.finished ?: emptyRestFinished
 
     /** Прогресс питания за сегодня для карточки на главном. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val nutritionToday: StateFlow<NutritionToday> = combine(
-        repository.nutritionEntries(LocalDate.now().toEpochDay()),
+        today.flatMapLatest { date -> repository.nutritionEntries(date.toEpochDay()) },
         settings.state,
     ) { entries, settingsState ->
         NutritionToday(
@@ -176,9 +184,6 @@ class TodayViewModel(
         val exercises: List<ExerciseEntity>,
         val sessions: List<SessionWithData>,
     )
-
-    private val selectedDay = MutableStateFlow<Int>(LocalDate.now().dayOfWeek.value)
-    private val today = MutableStateFlow(LocalDate.now())
 
     /**
      * Экран пересобирает подсказки веса по всей истории тренировок, поэтому
@@ -245,7 +250,9 @@ class TodayViewModel(
             workoutNotifier?.hide()
             val kept = repository.finishSession(id, note, feeling)
             if (kept && settings.current.healthAutoExport) {
-                launch(Dispatchers.IO) { health.exportIfGranted() }
+                (appScope ?: viewModelScope).launch(Dispatchers.IO) {
+                    runCatching { health.exportIfGranted() }
+                }
             }
             onDone(if (kept) id else null)
         }
@@ -334,11 +341,12 @@ class TodayViewModel(
                         stepKg = exercise.weightStepKg,
                         plannedSets = plannedSets,
                         isTimed = exercise.isTimed,
+                        progression = exercise.progression,
                     ),
                     history = historyForExercise,
                     deloadFactor = factor,
                     loadStepKg = if (exercise.equipment == Equipment.BARBELL) {
-                        (settings.current.plateWeightsKg.minOrNull() ?: 0.0) * 2
+                        (settingsState.plateWeightsKg.minOrNull() ?: 0.0) * 2
                     } else {
                         0.0
                     },

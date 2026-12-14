@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +24,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -31,9 +38,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +56,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,38 +71,54 @@ import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.EmptyState
+import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.util.Dates
 import java.io.ByteArrayOutputStream
-import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /** Фото еды: уменьшенная картинка для превью и base64 для Gemini. */
 private data class FoodPhoto(val bitmap: Bitmap, val base64: String)
 
-/** Читает фото, ужимает до 1024 px и кодирует в JPEG base64. */
-private fun readFoodPhoto(context: Context, uri: Uri): FoodPhoto? {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-    val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-    val maxSide = 1024f
-    val scale = minOf(1f, maxSide / maxOf(original.width, original.height).toFloat())
-    val bitmap = if (scale < 1f) {
-        Bitmap.createScaledBitmap(
-            original,
-            (original.width * scale).toInt().coerceAtLeast(1),
-            (original.height * scale).toInt().coerceAtLeast(1),
-            true,
+private const val MAX_FOOD_PHOTO_SIDE = 1024
+
+/** Читает фото в два прохода (с inSampleSize), ужимает до 1024 px и кодирует в JPEG base64. */
+private fun readFoodPhoto(context: Context, uri: Uri): FoodPhoto? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, bounds)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sample = 1
+    val largest = maxOf(bounds.outWidth, bounds.outHeight)
+    while (largest / (sample * 2) >= MAX_FOOD_PHOTO_SIDE) {
+        sample *= 2
+    }
+    val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
+    val decoded = context.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, decodeOptions)
+    } ?: return null
+
+    val maxSide = MAX_FOOD_PHOTO_SIDE.toFloat()
+    val scaleFactor = minOf(1f, maxSide / maxOf(decoded.width, decoded.height).toFloat())
+    val bitmap = if (scaleFactor < 1f) {
+        val scaled = decoded.scale(
+            width = (decoded.width * scaleFactor).toInt().coerceAtLeast(1),
+            height = (decoded.height * scaleFactor).toInt().coerceAtLeast(1),
         )
+        if (scaled !== decoded) decoded.recycle()
+        scaled
     } else {
-        original
+        decoded
     }
     val out = ByteArrayOutputStream()
     bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
-    return FoodPhoto(bitmap, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
-}
+    FoodPhoto(bitmap, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+}.getOrNull()
 
-/** Дневник питания с оценкой еды через Gemini по ключу пользователя. */
+/** Дневник питания: ручной ввод и оценка еды через Gemini по ключу пользователя. */
 @Composable
 fun NutritionScreen(
     viewModel: NutritionViewModel,
@@ -98,15 +129,32 @@ fun NutritionScreen(
     val ai by viewModel.ai.collectAsStateWithLifecycle()
     var description by rememberSaveable { mutableStateOf("") }
     var meal by rememberSaveable { mutableStateOf("BREAKFAST") }
+    var showManualDialog by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var photo by remember { mutableStateOf<FoodPhoto?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshDate()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val pickPhoto = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                photo = withContext(Dispatchers.IO) { readFoodPhoto(context, uri) }
+                val loaded = withContext(Dispatchers.IO) { readFoodPhoto(context, uri) }
+                if (loaded != null) {
+                    photo = loaded
+                } else {
+                    snackbarHostState.showSnackbar("Не удалось прочитать выбранное фото")
+                }
             }
         }
     }
@@ -115,12 +163,34 @@ fun NutritionScreen(
         topBar = {
             ScreenTopBar(
                 title = "Питание",
-                subtitle = Dates.full(LocalDate.now()),
+                subtitle = Dates.full(state.date),
                 onBack = onBack,
+                actions = {
+                    IconButton(onClick = viewModel::previousDay) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Предыдущий день",
+                        )
+                    }
+                    IconButton(onClick = viewModel::nextDay, enabled = !state.isToday) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Следующий день",
+                        )
+                    }
+                    IconButton(onClick = { showManualDialog = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = "Добавить запись вручную")
+                    }
+                },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
+        if (state.loading) {
+            LoadingScreen(Modifier.padding(padding))
+            return@Scaffold
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -151,6 +221,7 @@ fun NutritionScreen(
                         photo = null
                     },
                     onCancel = viewModel::cancelAnalyzed,
+                    onManual = { showManualDialog = true },
                     onOpenSettings = onOpenSettings,
                 )
             }
@@ -159,8 +230,7 @@ fun NutritionScreen(
                 item(key = "empty") {
                     EmptyState(
                         title = "Пока пусто",
-                        text = "Опиши приём пищи или приложи фото и нажми «Оценить» — " +
-                            "Gemini посчитает калории и макросы.",
+                        text = "Опиши приём пищи, приложи фото для оценки Gemini или добавь блюдо вручную.",
                     )
                 }
             } else {
@@ -170,13 +240,25 @@ fun NutritionScreen(
             }
         }
     }
+
+    if (showManualDialog) {
+        ManualNutritionDialog(
+            initialMeal = meal,
+            onDismiss = { showManualDialog = false },
+            onConfirm = { chosenMeal, name, grams, kcal, protein, fat, carbs ->
+                meal = chosenMeal
+                showManualDialog = false
+                viewModel.addManual(chosenMeal, name, grams, kcal, protein, fat, carbs)
+            },
+        )
+    }
 }
 
 @Composable
 private fun NutritionTotalsCard(state: NutritionUiState) {
     AppCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
         Text(
-            "Сегодня",
+            if (state.isToday) "Сегодня" else Dates.shortWithYear(state.date),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
         )
@@ -195,6 +277,7 @@ private fun NutritionTotalsCard(state: NutritionUiState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NutritionAiCard(
     description: String,
@@ -208,13 +291,14 @@ private fun NutritionAiCard(
     onAnalyze: () -> Unit,
     onAdd: () -> Unit,
     onCancel: () -> Unit,
+    onManual: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     AppCard {
         Text("Опиши, что съел", style = MaterialTheme.typography.titleMedium)
         Text(
             "Можно текстом, фото или фото с уточнением: «тарелка борща, ломтик хлеба». " +
-                "Ключ Gemini задаётся в настройках.",
+                "Ключ Gemini задаётся в настройках, либо можно ввести блюдо вручную.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -246,9 +330,14 @@ private fun NutritionAiCard(
                 )
                 TextButton(onClick = onClearPhoto) { Text("Убрать") }
             }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onManual) { Text("Вручную") }
         }
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             NutritionViewModel.meals.forEach { (code, label) ->
                 FilterChip(
                     selected = meal == code,
@@ -312,6 +401,114 @@ private fun NutritionAiCard(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ManualNutritionDialog(
+    initialMeal: String,
+    onDismiss: () -> Unit,
+    onConfirm: (meal: String, name: String, grams: Double, kcal: Int, protein: Double, fat: Double, carbs: Double) -> Unit,
+) {
+    var meal by remember { mutableStateOf(initialMeal) }
+    var name by remember { mutableStateOf("") }
+    var grams by remember { mutableStateOf("") }
+    var kcal by remember { mutableStateOf("") }
+    var protein by remember { mutableStateOf("") }
+    var fat by remember { mutableStateOf("") }
+    var carbs by remember { mutableStateOf("") }
+    val kcalValue = kcal.toIntOrNull()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Добавить блюдо") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    NutritionViewModel.meals.forEach { (code, label) ->
+                        FilterChip(
+                            selected = meal == code,
+                            onClick = { meal = code },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(120) },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = kcal,
+                        onValueChange = { kcal = it.filter(Char::isDigit).take(5) },
+                        label = { Text("Ккал") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = grams,
+                        onValueChange = { v -> grams = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
+                        label = { Text("Граммы") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = protein,
+                        onValueChange = { v -> protein = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
+                        label = { Text("Б, г") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = fat,
+                        onValueChange = { v -> fat = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
+                        label = { Text("Ж, г") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = carbs,
+                        onValueChange = { v -> carbs = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
+                        label = { Text("У, г") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        meal,
+                        name,
+                        grams.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        kcalValue ?: 0,
+                        protein.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        fat.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        carbs.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                    )
+                },
+                enabled = name.isNotBlank() && kcalValue != null,
+            ) { Text("Добавить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package ru.gigagym.app.data.settings
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,7 @@ import java.time.LocalDate
 @Serializable
 data class SettingsState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = false,
     val keepScreenOn: Boolean = true,
     val onboardingDone: Boolean = false,
     val programStartEpochDay: Long = 0L,
@@ -29,9 +31,6 @@ data class SettingsState(
     val lastDeloadEpochDay: Long = 0L,
     val deloadSnoozeUntilEpochDay: Long = 0L,
     val deloadWeekStartEpochDay: Long = 0L,
-    val autoBackupUri: String? = null,
-    val autoBackupEnabled: Boolean = false,
-    val lastAutoBackupEpochDay: Long = 0L,
     /** Блины, которые есть в зале: калькулятор подбирает только из них. */
     val plateWeightsKg: Set<Double> = setOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25),
     /** Выгружать завершённую тренировку в Health Connect автоматически. */
@@ -41,7 +40,11 @@ data class SettingsState(
     val nutritionProteinTarget: Int = 120,
 ) {
     val programStart: LocalDate
-        get() = if (programStartEpochDay > 0) LocalDate.ofEpochDay(programStartEpochDay) else LocalDate.now()
+        get() = if (programStartEpochDay > 0) {
+            runCatching { LocalDate.ofEpochDay(programStartEpochDay) }.getOrElse { LocalDate.now() }
+        } else {
+            LocalDate.now()
+        }
 }
 
 class AppSettings(context: Context) {
@@ -67,7 +70,7 @@ class AppSettings(context: Context) {
     @Synchronized
     fun update(transform: (SettingsState) -> SettingsState) {
         val next = transform(_state.value)
-        prefs.edit().putString(KEY, json.encodeToString(SettingsState.serializer(), next)).apply()
+        prefs.edit { putString(KEY, json.encodeToString(SettingsState.serializer(), next)) }
         _state.value = next
     }
 
@@ -75,10 +78,35 @@ class AppSettings(context: Context) {
 
     /**
      * Применяет настройки из импортированного бэкапа, но не возвращает
-     * пользователя в онбординг: этот флаг описывает текущее устройство.
+     * пользователя в онбординг и санитизирует числовые границы.
      */
     fun applyImported(imported: SettingsState) = update { current ->
-        imported.copy(onboardingDone = current.onboardingDone)
+        val validPlates = imported.plateWeightsKg
+            .filter { it.isFinite() && it in 0.25..100.0 }
+            .toSet()
+            .ifEmpty { SettingsState().plateWeightsKg }
+        val validStep = imported.defaultStepKg
+            .takeIf { it.isFinite() }
+            ?.coerceIn(0.25, 50.0)
+            ?: SettingsState().defaultStepKg
+        val maxEpochDay = LocalDate.of(2100, 1, 1).toEpochDay()
+        imported.copy(
+            onboardingDone = current.onboardingDone,
+            programStartEpochDay = imported.programStartEpochDay.coerceIn(0L, maxEpochDay),
+            reminderHour = imported.reminderHour.coerceIn(0, 23),
+            reminderMinute = imported.reminderMinute.coerceIn(0, 59),
+            reminderDays = imported.reminderDays.filter { it in 1..7 }.toSet(),
+            remindersPausedUntilEpochDay = imported.remindersPausedUntilEpochDay.coerceIn(0L, maxEpochDay),
+            defaultRestSeconds = imported.defaultRestSeconds.coerceIn(10, 900),
+            defaultStepKg = validStep,
+            deloadWeeks = imported.deloadWeeks.coerceIn(2, 52),
+            lastDeloadEpochDay = imported.lastDeloadEpochDay.coerceIn(0L, maxEpochDay),
+            deloadSnoozeUntilEpochDay = imported.deloadSnoozeUntilEpochDay.coerceIn(0L, maxEpochDay),
+            deloadWeekStartEpochDay = imported.deloadWeekStartEpochDay.coerceIn(0L, maxEpochDay),
+            plateWeightsKg = validPlates,
+            nutritionKcalTarget = imported.nutritionKcalTarget.coerceIn(800, 10_000),
+            nutritionProteinTarget = imported.nutritionProteinTarget.coerceIn(20, 500),
+        )
     }
 
     companion object {

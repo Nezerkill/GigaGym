@@ -38,7 +38,7 @@ object PlateCalculator {
         }
         var remaining = (targetKg - barKg) / 2.0
         val plates = mutableListOf<Double>()
-        for (plate in available.sortedDescending()) {
+        for (plate in available.filter { it > 0.0 }.sortedDescending()) {
             var count = 0
             while (remaining >= plate - 0.001 && count < maxPairsPerPlate) {
                 plates += plate

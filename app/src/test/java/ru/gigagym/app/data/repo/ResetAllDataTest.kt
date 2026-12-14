@@ -18,6 +18,7 @@ import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.GoalEntity
+import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
@@ -78,6 +79,18 @@ class ResetAllDataTest {
         )
         repository.saveGoal(GoalEntity(title = "Цель", description = "", startEpochDay = 20_000))
         repository.togglePainMark(customId, 20_000, "KNEE")
+        repository.addNutritionEntry(
+            NutritionEntryEntity(
+                epochDay = 20_000,
+                meal = "LUNCH",
+                name = "Гречка",
+                grams = 200.0,
+                kcal = 220,
+                proteinG = 8.0,
+                fatG = 2.0,
+                carbsG = 42.0,
+            ),
+        )
 
         val result = repository.resetAllData()
 
@@ -102,6 +115,7 @@ class ResetAllDataTest {
         assertTrue(db.bodyMeasurementDao().allOnce().isEmpty())
         assertTrue(db.goalDao().goalsOnce().isEmpty())
         assertTrue(db.exerciseDao().painMarksOnce().isEmpty())
+        assertTrue(db.nutritionDao().allOnce().isEmpty())
 
         // Повторный сид не дублирует каталог, и с новым шаблоном можно начать тренировку.
         assertEquals(0, repository.ensureCatalogSeeded())

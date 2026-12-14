@@ -7,7 +7,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -26,6 +28,14 @@ private val ALLOWED_GITHUB_HOSTS = setOf(
     "release-assets.githubusercontent.com",
     "codeload.github.com",
 )
+
+private val ALLOWED_TEXT_HOSTS = ALLOWED_GITHUB_HOSTS + "api.github.com"
+
+private fun isAllowedTextUrl(url: String): Boolean = runCatching {
+    val uri = URI(url)
+    uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host?.lowercase() in ALLOWED_TEXT_HOSTS
+}.getOrDefault(false)
 
 /** Проверяет, что адрес безопасен для загрузки APK: только HTTPS и известные хосты GitHub. */
 internal fun isAllowedGitHubUrl(url: String): Boolean = runCatching {
@@ -72,12 +82,16 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
         headers: Map<String, String>,
         maxBytes: Long,
     ): String = withContext(Dispatchers.IO) {
-        val connection = openConnection(url, headers)
+        val connection = openFollowingRedirects(url, headers, ::isAllowedTextUrl)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
+            runCatching { connection.disconnect() }
+        }
         try {
             val code = connection.responseCode
             if (code !in 200..299) throw HttpStatusException(code)
             readBody(connection, maxBytes)
         } finally {
+            cancelHandle?.dispose()
             connection.disconnect()
         }
     }
@@ -90,11 +104,18 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
     ) = withContext(Dispatchers.IO) {
         if (!isAllowedGitHubUrl(url)) throw IOException("Недопустимый адрес загрузки")
         destination.parentFile?.mkdirs()
-        val part = File(destination.parentFile, "${destination.name}.part")
+        val part = File(destination.parentFile, "${destination.name}.${UUID.randomUUID()}.part")
         part.delete()
         var connection: HttpURLConnection? = null
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
+            runCatching { connection?.disconnect() }
+        }
         try {
-            connection = openFollowingRedirects(url)
+            connection = openFollowingRedirects(
+                url = url,
+                headers = mapOf("Accept-Encoding" to "identity"),
+                allowed = ::isAllowedGitHubUrl,
+            )
             val code = connection.responseCode
             if (code !in 200..299) throw HttpStatusException(code)
 
@@ -121,6 +142,7 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
                 part.delete()
             }
         } finally {
+            cancelHandle?.dispose()
             connection?.disconnect()
             if (part.exists()) part.delete()
         }
@@ -128,13 +150,17 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
 
     /**
      * Открывает соединение, вручную проходя редиректы: каждый следующий адрес
-     * снова проверяется на HTTPS и допустимый хост GitHub.
+     * снова проверяется на HTTPS и допустимый хост.
      */
-    private fun openFollowingRedirects(url: String): HttpURLConnection {
+    private fun openFollowingRedirects(
+        url: String,
+        headers: Map<String, String>,
+        allowed: (String) -> Boolean,
+    ): HttpURLConnection {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
-            if (!isAllowedGitHubUrl(current)) throw IOException("Недопустимый адрес загрузки")
-            val connection = openConnection(current, emptyMap())
+            if (!allowed(current)) throw IOException("Недопустимый адрес загрузки")
+            val connection = openConnection(current, headers)
             connection.instanceFollowRedirects = false
             val location = try {
                 val code = connection.responseCode
@@ -175,8 +201,6 @@ class UrlConnectionHttpTransport : HttpTextTransport, HttpDownloadTransport {
 
     private companion object {
         val DEFAULT_HEADERS = mapOf(
-            "Accept" to "application/vnd.github+json",
-            "X-GitHub-Api-Version" to "2022-11-28",
             "User-Agent" to "GigaGym",
         )
     }

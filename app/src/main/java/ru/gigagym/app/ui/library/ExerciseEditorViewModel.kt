@@ -222,7 +222,7 @@ class ExerciseEditorViewModel(
                 }
                 return@launch
             }
-            deleteReplacedOriginals(candidate)
+            withContext(Dispatchers.IO) { deleteReplacedOriginals(candidate) }
             val saved = candidate.copy(id = id)
             baseline = saved
             originalMachinePhoto = saved.machinePhotoPath
@@ -235,8 +235,14 @@ class ExerciseEditorViewModel(
     /** Пользователь уходит без сохранения: убираем только файлы этой сессии. */
     fun discard() {
         val current = _state.value.exercise ?: return
-        current.machinePhotoPath?.let { if (it != originalMachinePhoto) photos.delete(it) }
-        current.techniquePhotoPath?.let { if (it != originalTechniquePhoto) photos.delete(it) }
+        val toDelete = buildList {
+            current.machinePhotoPath?.takeIf { it != originalMachinePhoto }?.let(::add)
+            current.techniquePhotoPath?.takeIf { it != originalTechniquePhoto }?.let(::add)
+        }
+        if (toDelete.isEmpty()) return
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            toDelete.forEach(photos::delete)
+        }
     }
 
     // ----------------------------------------------------------- служебное
@@ -257,7 +263,9 @@ class ExerciseEditorViewModel(
             PhotoTarget.MACHINE -> originalMachinePhoto
             PhotoTarget.TECHNIQUE -> originalTechniquePhoto
         }
-        if (path != original) photos.delete(path)
+        if (path != original) {
+            viewModelScope.launch(Dispatchers.IO) { photos.delete(path) }
+        }
     }
 
     private fun deleteReplacedOriginals(saved: ExerciseEntity) {

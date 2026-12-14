@@ -62,7 +62,7 @@ class GymRepository(
     private val goalDao = db.goalDao()
     private val bodyMeasurementDao = db.bodyMeasurementDao()
     private val nutritionDao = db.nutritionDao()
-    private val seedMutex = Mutex()
+    internal val seedMutex = Mutex()
     private val painToggleMutex = Mutex()
 
     private fun notifyChanged() {
@@ -129,7 +129,7 @@ class GymRepository(
     suspend fun saveGoalCriterion(criterion: GoalCriterionEntity): Long {
         val id = goalDao.upsertCriterion(criterion)
         notifyChanged()
-        return id
+        return if (id > 0) id else criterion.id
     }
 
     suspend fun deleteGoalCriterion(id: Long) {
@@ -166,7 +166,7 @@ class GymRepository(
     suspend fun saveGoalTest(test: GoalTestEntity): Long {
         val id = goalDao.upsertTest(test)
         notifyChanged()
-        return id
+        return if (id > 0) id else test.id
     }
 
     fun testsForCriterion(criterionId: Long): Flow<List<GoalTestEntity>> =
@@ -310,12 +310,12 @@ class GymRepository(
      * вызывающий через [ru.gigagym.app.data.media.PhotoStore].
      */
     suspend fun resetAllData(): DataResetResult = seedMutex.withLock {
-        val previousDays = templateDao.allTemplatesOnce()
-            .mapNotNull { it.dayOfWeek }
-            .distinct()
-            .sorted()
-        val trainingDays = previousDays.ifEmpty { listOf(2, 4, 6) }
         val result = db.withTransaction {
+            val previousDays = templateDao.templatesOnce()
+                .mapNotNull { it.dayOfWeek }
+                .distinct()
+                .sorted()
+            val trainingDays = previousDays.ifEmpty { listOf(2, 4, 6) }
             goalDao.clearTests()
             goalDao.clearStatusHistory()
             goalDao.clearCriteria()
@@ -381,56 +381,62 @@ class GymRepository(
      * Раскладывает выбранную программу по дням недели.
      * Если пользователь выбрал больше дней — лишние остаются пустыми шаблонами.
      */
-    suspend fun applyProgram(program: SeedProgram, trainingDays: List<Int>): Unit = db.withTransaction {
-        val existing = templateDao.templatesOnce()
-        existing.forEach { templateDao.deleteTemplate(it.id) }
+    suspend fun applyProgram(program: SeedProgram, trainingDays: List<Int>) {
+        seedMutex.withLock {
+            db.withTransaction {
+                val existing = templateDao.templatesOnce()
+                existing.forEach { templateDao.deleteTemplate(it.id) }
 
-        val exercises = exerciseDao.allOnce().associateBy { it.name }
-        val orderedDays = trainingDays.distinct().sorted()
+                val exercises = exerciseDao.allOnce().associateBy { it.name }
+                val orderedDays = trainingDays.distinct().sorted()
 
-        program.days.forEachIndexed { index, day ->
-            val dayOfWeek = orderedDays.getOrNull(index)
-            val templateId = templateDao.upsertTemplate(
-                WorkoutTemplateEntity(
-                    name = day.name,
-                    dayOfWeek = dayOfWeek,
-                    sortOrder = index,
-                ),
-            )
-            day.items.forEachIndexed { itemIndex, item ->
-                val exercise = exercises[item.exerciseName] ?: return@forEachIndexed
-                templateDao.upsertItem(
-                    TemplateExerciseEntity(
-                        templateId = templateId,
-                        exerciseId = exercise.id,
-                        sortOrder = itemIndex,
-                        sets = item.sets,
-                        repMin = item.repMin,
-                        repMax = item.repMax,
-                        note = item.note,
-                        startWeightKg = item.startWeightKg,
-                    ),
-                )
+                program.days.forEachIndexed { index, day ->
+                    val dayOfWeek = orderedDays.getOrNull(index)
+                    val templateId = templateDao.upsertTemplate(
+                        WorkoutTemplateEntity(
+                            name = day.name,
+                            dayOfWeek = dayOfWeek,
+                            sortOrder = index,
+                        ),
+                    )
+                    day.items.forEachIndexed { itemIndex, item ->
+                        val exercise = exercises[item.exerciseName] ?: return@forEachIndexed
+                        templateDao.upsertItem(
+                            TemplateExerciseEntity(
+                                templateId = templateId,
+                                exerciseId = exercise.id,
+                                sortOrder = itemIndex,
+                                sets = item.sets,
+                                repMin = item.repMin,
+                                repMax = item.repMax,
+                                note = item.note,
+                                startWeightKg = item.startWeightKg,
+                            ),
+                        )
+                    }
+                }
+                orderedDays.drop(program.days.size).forEachIndexed { extraIndex, dayOfWeek ->
+                    templateDao.upsertTemplate(
+                        WorkoutTemplateEntity(
+                            name = "Тренировка ${program.days.size + extraIndex + 1}",
+                            dayOfWeek = dayOfWeek,
+                            sortOrder = program.days.size + extraIndex,
+                        ),
+                    )
+                }
             }
-        }
-        orderedDays.drop(program.days.size).forEachIndexed { extraIndex, dayOfWeek ->
-            templateDao.upsertTemplate(
-                WorkoutTemplateEntity(
-                    name = "Тренировка ${program.days.size + extraIndex + 1}",
-                    dayOfWeek = dayOfWeek,
-                    sortOrder = program.days.size + extraIndex,
-                ),
-            )
         }
         notifyChanged()
     }
 
-    suspend fun createEmptyTemplates(trainingDays: List<Int>): Unit = db.withTransaction {
-        val ordered = trainingDays.distinct().sorted()
-        ordered.forEachIndexed { index, day ->
-            templateDao.upsertTemplate(
-                WorkoutTemplateEntity(name = "Тренировка ${index + 1}", dayOfWeek = day, sortOrder = index),
-            )
+    suspend fun createEmptyTemplates(trainingDays: List<Int>) {
+        db.withTransaction {
+            val ordered = trainingDays.distinct().sorted()
+            ordered.forEachIndexed { index, day ->
+                templateDao.upsertTemplate(
+                    WorkoutTemplateEntity(name = "Тренировка ${index + 1}", dayOfWeek = day, sortOrder = index),
+                )
+            }
         }
         notifyChanged()
     }
@@ -445,6 +451,8 @@ class GymRepository(
         templateDao.allWithExercisesOnce()
 
     suspend fun sessionsWithDataOnce(): List<SessionWithData> = sessionDao.allWithDataOnce()
+
+    suspend fun sessionsOnce(): List<SessionEntity> = sessionDao.allOnce()
 
     /** Замеры веса для экспорта в Health Connect. */
     suspend fun bodyWeightsOnce(): List<BodyWeightEntity> = metricsDao.weightsOnce()
@@ -474,21 +482,25 @@ class GymRepository(
         repMax: Int = 12,
         note: String = "",
     ): Long {
-        val items = templateDao.items(templateId)
-        // Одно и то же упражнение не дублируем: иначе ломаются ключи списка и подсчёт подходов.
-        items.firstOrNull { it.exerciseId == exerciseId }?.let { return it.id }
-        val id = templateDao.upsertItem(
-            TemplateExerciseEntity(
-                templateId = templateId,
-                exerciseId = exerciseId,
-                sortOrder = (items.maxOfOrNull { it.sortOrder } ?: -1) + 1,
-                sets = sets,
-                repMin = repMin,
-                repMax = repMax,
-                note = note,
-            ),
-        )
-        notifyChanged()
+        var added = false
+        val id = db.withTransaction {
+            val items = templateDao.items(templateId)
+            // Одно и то же упражнение не дублируем: иначе ломаются ключи списка и подсчёт подходов.
+            items.firstOrNull { it.exerciseId == exerciseId }?.let { return@withTransaction it.id }
+            added = true
+            templateDao.upsertItem(
+                TemplateExerciseEntity(
+                    templateId = templateId,
+                    exerciseId = exerciseId,
+                    sortOrder = (items.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+                    sets = sets,
+                    repMin = repMin,
+                    repMax = repMax,
+                    note = note,
+                ),
+            )
+        }
+        if (added) notifyChanged()
         return id
     }
 
@@ -602,8 +614,12 @@ class GymRepository(
         val deloadActive = settingsState.deloadEnabled &&
             settingsState.deloadWeekStartEpochDay == Schedule.weekStart(date).toEpochDay()
         // Сессия и копия плана пишутся атомарно: смерть процесса посередине не
-        // оставит активную тренировку без упражнений.
+        // оставит активную тренировку без упражнений. Если активная сессия уже
+        // открыта, возвращаем её id, чтобы не плодить «зомби»-сессии.
+        var created = false
         val sessionId = db.withTransaction {
+            sessionDao.activeOnce()?.session?.id?.let { return@withTransaction it }
+            created = true
             val id = sessionDao.upsertSession(
                 SessionEntity(
                     startedAt = startedAt,
@@ -629,27 +645,30 @@ class GymRepository(
             }
             id
         }
-        notifyChanged()
+        if (created) notifyChanged()
         return sessionId
     }
 
     suspend fun addExerciseToSession(sessionId: Long, exerciseId: Long, supersetGroup: Int? = null) {
-        val plan = sessionDao.withData(sessionId)?.sessionExercises.orEmpty()
-        // Одно и то же упражнение не дублируем: иначе подходы попадают в две карточки.
-        if (plan.any { it.exerciseId == exerciseId }) return
-        val exercise = exerciseDao.byId(exerciseId) ?: return
-        sessionDao.upsertSessionExercise(
-            SessionExerciseEntity(
-                sessionId = sessionId,
-                exerciseId = exerciseId,
-                sortOrder = (plan.maxOfOrNull { it.sortOrder } ?: -1) + 1,
-                plannedSets = 3,
-                repMin = exercise.repMin,
-                repMax = exercise.repMax,
-                supersetGroup = supersetGroup,
-            ),
-        )
-        notifyChanged()
+        val added = db.withTransaction {
+            val plan = sessionDao.withData(sessionId)?.sessionExercises.orEmpty()
+            // Одно и то же упражнение не дублируем: иначе подходы попадают в две карточки.
+            if (plan.any { it.exerciseId == exerciseId }) return@withTransaction false
+            val exercise = exerciseDao.byId(exerciseId) ?: return@withTransaction false
+            sessionDao.upsertSessionExercise(
+                SessionExerciseEntity(
+                    sessionId = sessionId,
+                    exerciseId = exerciseId,
+                    sortOrder = (plan.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+                    plannedSets = 3,
+                    repMin = exercise.repMin,
+                    repMax = exercise.repMax,
+                    supersetGroup = supersetGroup,
+                ),
+            )
+            true
+        }
+        if (added) notifyChanged()
     }
 
     suspend fun removeSessionExercise(sessionExerciseId: Long) {
@@ -753,13 +772,14 @@ class GymRepository(
 
     suspend fun setById(id: Long): SetLogEntity? = sessionDao.setById(id)
 
-    /** Правка записанного подхода: вес, повторы/секунды, RIR и заметка. */
+    /** Правка записанного подхода: вес, повторы/секунды/дистанция, RIR и заметка. */
     suspend fun updateSet(
         id: Long,
         weightKg: Double,
         reps: Int,
         rir: RirLevel?,
         note: String,
+        distanceMeters: Double? = null,
     ): Boolean {
         val set = sessionDao.setById(id) ?: return false
         sessionDao.upsertSet(
@@ -770,6 +790,11 @@ class GymRepository(
                 note = note,
                 // Для подходов на время репозиторий хранит секунды и в reps, и в durationSeconds.
                 durationSeconds = if (set.durationSeconds != null) reps else set.durationSeconds,
+                distanceMeters = if (set.distanceMeters != null && distanceMeters != null) {
+                    distanceMeters.coerceAtLeast(0.0)
+                } else {
+                    set.distanceMeters
+                },
             ),
         )
         notifyChanged()
@@ -788,21 +813,23 @@ class GymRepository(
      * попадает в историю, счётчики и серию; возвращает false в этом случае.
      */
     suspend fun finishSession(sessionId: Long, note: String = "", feeling: String = ""): Boolean {
-        val data = sessionDao.withData(sessionId) ?: return false
-        if (data.workingSets.isEmpty()) {
-            sessionDao.deleteSession(sessionId)
-            notifyChanged()
-            return false
-        }
-        sessionDao.upsertSession(
-            data.session.copy(
-                finishedAt = System.currentTimeMillis(),
-                note = note,
-                feeling = feeling,
-            ),
-        )
+        val kept = db.withTransaction {
+            val data = sessionDao.withData(sessionId) ?: return@withTransaction null
+            if (data.workingSets.isEmpty()) {
+                sessionDao.deleteSession(sessionId)
+                return@withTransaction false
+            }
+            sessionDao.upsertSession(
+                data.session.copy(
+                    finishedAt = System.currentTimeMillis(),
+                    note = note,
+                    feeling = feeling,
+                ),
+            )
+            true
+        } ?: return false
         notifyChanged()
-        return true
+        return kept
     }
 
     /** Отменяет активную тренировку, удаляя её упражнения и подходы. */
@@ -834,7 +861,7 @@ class GymRepository(
     suspend fun addNutritionEntry(entry: NutritionEntryEntity): Long {
         val id = nutritionDao.upsert(entry)
         notifyChanged()
-        return id
+        return if (id > 0) id else entry.id
     }
 
     suspend fun deleteNutritionEntry(id: Long) {
@@ -842,7 +869,10 @@ class GymRepository(
         notifyChanged()
     }
 
-    suspend fun clearNutrition() = nutritionDao.clear()
+    suspend fun clearNutrition() {
+        nutritionDao.clear()
+        notifyChanged()
+    }
 
     // ---------------------------------------------------------- метрики
 
@@ -851,22 +881,34 @@ class GymRepository(
      * при повторной записи за тот же день переиспользуем id существующей строки.
      */
     suspend fun upsertBodyWeight(epochDay: Long, kg: Double) {
-        val existing = metricsDao.weightByDay(epochDay)
-        metricsDao.upsertWeight(
-            ru.gigagym.app.data.db.entity.BodyWeightEntity(
-                id = existing?.id ?: 0,
-                epochDay = epochDay,
-                kg = kg,
-            ),
-        )
+        db.withTransaction {
+            val existing = metricsDao.weightByDay(epochDay)
+            metricsDao.upsertWeight(
+                ru.gigagym.app.data.db.entity.BodyWeightEntity(
+                    id = existing?.id ?: 0,
+                    epochDay = epochDay,
+                    kg = kg,
+                ),
+            )
+        }
+        notifyChanged()
     }
 
-    suspend fun deleteBodyWeight(id: Long) = metricsDao.deleteWeight(id)
+    suspend fun deleteBodyWeight(id: Long) {
+        metricsDao.deleteWeight(id)
+        notifyChanged()
+    }
 
-    suspend fun upsertCardio(log: ru.gigagym.app.data.db.entity.CardioLogEntity): Long =
-        metricsDao.upsertCardio(log)
+    suspend fun upsertCardio(log: ru.gigagym.app.data.db.entity.CardioLogEntity): Long {
+        val id = metricsDao.upsertCardio(log)
+        notifyChanged()
+        return if (id > 0) id else log.id
+    }
 
-    suspend fun deleteCardio(id: Long) = metricsDao.deleteCardio(id)
+    suspend fun deleteCardio(id: Long) {
+        metricsDao.deleteCardio(id)
+        notifyChanged()
+    }
 
     // ---------------------------------------------------------- утилиты
 

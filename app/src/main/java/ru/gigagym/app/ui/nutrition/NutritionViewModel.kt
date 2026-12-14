@@ -3,11 +3,14 @@ package ru.gigagym.app.ui.nutrition
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
@@ -22,6 +25,8 @@ import java.time.LocalDate
 @Immutable
 data class NutritionUiState(
     val loading: Boolean = true,
+    val date: LocalDate = LocalDate.now(),
+    val isToday: Boolean = true,
     val entries: List<NutritionEntryEntity> = emptyList(),
     val kcal: Int = 0,
     val proteinG: Double = 0.0,
@@ -44,19 +49,26 @@ class NutritionViewModel(
     settings: AppSettings,
     private val keyStore: GeminiKeyStore,
     private val gemini: GeminiNutritionClient = GeminiNutritionClient(),
+    private val todayProvider: () -> LocalDate = { LocalDate.now() },
 ) : ViewModel() {
 
-    private val day: LocalDate = LocalDate.now()
+    private var lastToday: LocalDate = todayProvider()
+    private val selectedDay = MutableStateFlow(lastToday)
 
     private val _ai = MutableStateFlow<NutritionAiState>(NutritionAiState.Idle)
     val ai: StateFlow<NutritionAiState> = _ai.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val state: StateFlow<NutritionUiState> = combine(
-        repository.nutritionEntries(day.toEpochDay()),
+        selectedDay.flatMapLatest { day ->
+            repository.nutritionEntries(day.toEpochDay()).map { entries -> day to entries }
+        },
         settings.state,
-    ) { entries, settingsState ->
+    ) { (day, entries), settingsState ->
         NutritionUiState(
             loading = false,
+            date = day,
+            isToday = day == todayProvider(),
             entries = entries,
             kcal = entries.sumOf { it.kcal },
             proteinG = entries.sumOf { it.proteinG },
@@ -65,7 +77,26 @@ class NutritionViewModel(
             kcalTarget = settingsState.nutritionKcalTarget,
             proteinTarget = settingsState.nutritionProteinTarget,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NutritionUiState())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NutritionUiState(date = lastToday))
+
+    /** При смене суток переводит экран на новый день, если был открыт «сегодня». */
+    fun refreshDate() {
+        val now = todayProvider()
+        if (now == lastToday) return
+        val wasToday = selectedDay.value == lastToday
+        lastToday = now
+        if (wasToday) selectedDay.value = now
+    }
+
+    fun previousDay() {
+        selectedDay.value = selectedDay.value.minusDays(1)
+    }
+
+    fun nextDay() {
+        val today = todayProvider()
+        val candidate = selectedDay.value.plusDays(1)
+        if (!candidate.isAfter(today)) selectedDay.value = candidate
+    }
 
     fun analyze(description: String, meal: String, imageBase64: String? = null) {
         if (_ai.value is NutritionAiState.Analyzing) return
@@ -82,11 +113,12 @@ class NutritionViewModel(
     fun addAnalyzed() {
         val ready = _ai.value as? NutritionAiState.Ready ?: return
         _ai.value = NutritionAiState.Idle
+        val epochDay = selectedDay.value.toEpochDay()
         viewModelScope.launch {
             ready.items.forEach { item ->
                 repository.addNutritionEntry(
                     NutritionEntryEntity(
-                        epochDay = day.toEpochDay(),
+                        epochDay = epochDay,
                         meal = ready.meal,
                         name = item.name,
                         grams = item.grams,
@@ -98,6 +130,36 @@ class NutritionViewModel(
                     ),
                 )
             }
+        }
+    }
+
+    /** Ручное добавление записи: позволяет вести дневник без ключа Gemini. */
+    fun addManual(
+        meal: String,
+        name: String,
+        grams: Double,
+        kcal: Int,
+        proteinG: Double,
+        fatG: Double,
+        carbsG: Double,
+    ) {
+        val cleanName = name.trim().take(120)
+        if (cleanName.isBlank()) return
+        val epochDay = selectedDay.value.toEpochDay()
+        viewModelScope.launch {
+            repository.addNutritionEntry(
+                NutritionEntryEntity(
+                    epochDay = epochDay,
+                    meal = meal,
+                    name = cleanName,
+                    grams = grams.coerceIn(0.0, 10_000.0),
+                    kcal = kcal.coerceIn(0, 20_000),
+                    proteinG = proteinG.coerceIn(0.0, 2_000.0),
+                    fatG = fatG.coerceIn(0.0, 2_000.0),
+                    carbsG = carbsG.coerceIn(0.0, 2_000.0),
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
         }
     }
 

@@ -20,10 +20,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import ru.gigagym.app.data.model.MuscleGroup
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -96,19 +99,21 @@ fun MuscleBodyDiagram(
     val hairFill = colors.onSurfaceVariant.copy(alpha = 0.58f)
     val highlightFill = colors.primary
     val separation = colors.surfaceContainerLow
-    val parts = remember(side) { if (side == BodySide.FRONT) frontParts else backParts }
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val parts by produceState<List<ParsedPart>>(initialValue = emptyList(), key1 = side) {
+        value = withContext(Dispatchers.Default) {
+            if (side == BodySide.FRONT) frontParts else backParts
+        }
+    }
     val groups = remember(side) { MuscleBodyPaths.groups(side) }
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val mask = remember(side, canvasSize, parts) {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+    val mask by produceState<Bitmap?>(initialValue = null, key1 = side, key2 = canvasSize) {
+        value = if (canvasSize.width <= 0 || canvasSize.height <= 0) {
             null
         } else {
-            buildHitMask(side, canvasSize)
+            withContext(Dispatchers.Default) { buildHitMask(side, canvasSize) }
         }
-    }
-    DisposableEffect(mask) {
-        onDispose { mask?.recycle() }
     }
 
     Column(
@@ -125,13 +130,13 @@ fun MuscleBodyDiagram(
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(mask, canvasSize) {
                         detectTapGestures { tap ->
-                            val current = mask ?: return@detectTapGestures
+                            val current = mask?.takeIf { !it.isRecycled } ?: return@detectTapGestures
                             if (canvasSize.width <= 0 || canvasSize.height <= 0) {
                                 return@detectTapGestures
                             }
                             val x = (tap.x * current.width / canvasSize.width).roundToInt()
                             val y = (tap.y * current.height / canvasSize.height).roundToInt()
-                            groupAt(current, x, y)?.let(onSelect)
+                            groupAt(current, x, y)?.let(currentOnSelect)
                         }
                     }
                     .semantics {

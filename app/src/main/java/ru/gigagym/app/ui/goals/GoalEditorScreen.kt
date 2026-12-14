@@ -174,7 +174,10 @@ fun GoalEditorScreen(
             if (draft.criteria.isEmpty()) {
                 item { Text("Добавьте критерий, чтобы определить, как измеряется цель.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            itemsIndexed(draft.criteria) { index, criterion ->
+            itemsIndexed(
+                items = draft.criteria,
+                key = { index, item -> if (item.id > 0L) item.id else -(index + 1L) },
+            ) { index, criterion ->
                 CriterionEditor(
                     criterion = criterion,
                     exercises = state.exercises,
@@ -253,8 +256,18 @@ private fun CriterionEditor(
                     onChange { changeMetric(it, value) }
                 })
             }
-            SelectionField("Условие", criterion.condition, conditionOptions) { value ->
-                onChange { it.copy(condition = value) }
+            val availableConditions = if (criterion.type == "EXERCISE") {
+                conditionOptions.filter { it.first == "AT_LEAST" }
+            } else {
+                conditionOptions
+            }
+            SelectionField("Условие", criterion.condition, availableConditions) { value ->
+                onChange {
+                    it.copy(
+                        condition = value,
+                        targetValueMax = if (value == "RANGE") it.targetValueMax else "",
+                    )
+                }
             }
             when (criterion.type) {
                 "EXERCISE" -> {

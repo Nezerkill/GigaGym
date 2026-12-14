@@ -47,7 +47,3 @@ enum class ThemeMode(val label: String) {
     LIGHT("Светлая"),
     DARK("Тёмная"),
 }
-
-enum class WeightUnit(val label: String, val suffix: String) {
-    KG("Килограммы", "кг"),
-}

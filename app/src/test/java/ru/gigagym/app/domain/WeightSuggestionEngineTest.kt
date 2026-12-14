@@ -351,4 +351,22 @@ class WeightSuggestionEngineTest {
         assertEquals(0.0, WeightSuggestionEngine.roundToStep(0.5, 2.5), 0.001)
         assertEquals(52.5, WeightSuggestionEngine.roundToStep(52.6, 2.5), 0.001)
     }
+
+    @Test
+    fun `снижение веса гарантирует минимум один шаг блинов`() {
+        val history = listOf(
+            session(2, "2025-12-01", listOf(working(60.0, 5, RirLevel.FAILURE))),
+            session(1, "2025-11-28", listOf(working(60.0, 6, RirLevel.FAILURE))),
+        )
+
+        val result = WeightSuggestionEngine.suggest(
+            plan.copy(stepKg = 1.0),
+            history,
+            loadStepKg = 5.0,
+            minWeightKg = 20.0,
+        )
+
+        assertEquals(SuggestionKind.DECREASE, result.kind)
+        assertEquals(55.0, result.weightKg!!, 0.001)
+    }
 }

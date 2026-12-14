@@ -3,6 +3,7 @@ package ru.gigagym.app.ui.workout
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ import ru.gigagym.app.domain.format
 import ru.gigagym.app.domain.model.WorkSet
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
+import ru.gigagym.app.ui.components.EmptyState
 import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
@@ -71,6 +73,12 @@ private data class SummaryData(
     val records: Int,
 )
 
+private sealed interface SummaryLoadState {
+    data object Loading : SummaryLoadState
+    data object NotFound : SummaryLoadState
+    data class Ready(val data: SummaryData) : SummaryLoadState
+}
+
 @Composable
 fun WorkoutSummaryScreen(
     sessionId: Long,
@@ -79,14 +87,17 @@ fun WorkoutSummaryScreen(
 ) {
     val container = rememberAppContainer()
     val context = LocalContext.current
-    val data by produceState<SummaryData?>(initialValue = null, key1 = sessionId) {
+    val loadState by produceState<SummaryLoadState>(initialValue = SummaryLoadState.Loading, key1 = sessionId) {
         // produceState по умолчанию живёт на главном потоке, а здесь разбирается
         // вся история тренировок — уводим расчёт на Default, чтобы не морозить UI.
         value = withContext(Dispatchers.Default) {
-            val session = container.repository.sessionById(sessionId) ?: return@withContext null
+            val session = container.repository.sessionById(sessionId)
+                ?: return@withContext SummaryLoadState.NotFound
             val catalog = container.repository.exercisesOnce().associateBy { it.id }
             val allSessions = container.repository.sessions.first()
-            val otherSessions = allSessions.filter { it.session.id != sessionId }
+            val otherSessions = allSessions.filter {
+                it.session.id != sessionId && it.session.finishedAt != null
+            }
             val oldByExercise = HistoryMapper.byExercise(
                 otherSessions,
                 catalog.values.filter { it.isTimed }.map { it.id }.toSet(),
@@ -105,23 +116,26 @@ fun WorkoutSummaryScreen(
                     summary = HistoryMapper.summary(domainSets),
                     volumeKg = Metrics.volumeKg(domainSets),
                     sets = sets.size,
-                    record = exercise?.isTimed != true && (old == null || bestE1 > old.bestE1rmKg + 0.001),
+                    record = exercise?.isTimed != true && bestE1 > 0.0 &&
+                        (old == null || bestE1 > old.bestE1rmKg + 0.001),
                 )
             }.sortedBy { it.name }
 
-            SummaryData(
-                session = session,
-                exercises = rows,
-                skipped = session.sessionExercises
-                    .filter { it.isSkipped }
-                    .map { it.id to (catalog[it.exerciseId]?.name ?: "Удалённое упражнение") },
-                durationMinutes = Metrics.sessionDurationMinutes(
-                    session.session.startedAt,
-                    session.session.finishedAt,
+            SummaryLoadState.Ready(
+                SummaryData(
+                    session = session,
+                    exercises = rows,
+                    skipped = session.sessionExercises
+                        .filter { it.isSkipped }
+                        .map { it.id to (catalog[it.exerciseId]?.name ?: "Удалённое упражнение") },
+                    durationMinutes = Metrics.sessionDurationMinutes(
+                        session.session.startedAt,
+                        session.session.finishedAt,
+                    ),
+                    volumeKg = rows.sumOf { it.volumeKg },
+                    workingSets = working.size,
+                    records = rows.count { it.record },
                 ),
-                volumeKg = rows.sumOf { it.volumeKg },
-                workingSets = working.size,
-                records = rows.count { it.record },
             )
         }
     }
@@ -130,8 +144,9 @@ fun WorkoutSummaryScreen(
         topBar = {
             ScreenTopBar(
                 title = "Итог тренировки",
+                onBack = if (loadState is SummaryLoadState.NotFound) onDone else null,
                 actions = {
-                    data?.let { summary ->
+                    (loadState as? SummaryLoadState.Ready)?.data?.let { summary ->
                         IconButton(onClick = { shareSummary(context, summary) }) {
                             Icon(Icons.Filled.Share, contentDescription = "Поделиться итогом")
                         }
@@ -141,10 +156,23 @@ fun WorkoutSummaryScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        val summary = data
-        if (summary == null) {
-            LoadingScreen(Modifier.padding(padding))
-            return@Scaffold
+        val summary = when (val current = loadState) {
+            SummaryLoadState.Loading -> {
+                LoadingScreen(Modifier.padding(padding))
+                return@Scaffold
+            }
+            SummaryLoadState.NotFound -> {
+                Box(Modifier.padding(padding)) {
+                    EmptyState(
+                        title = "Тренировка не найдена",
+                        text = "Возможно, она была удалена или отменена.",
+                        actionText = "На главный",
+                        onAction = onDone,
+                    )
+                }
+                return@Scaffold
+            }
+            is SummaryLoadState.Ready -> current.data
         }
         val date = Instant.ofEpochMilli(summary.session.session.startedAt)
             .atZone(ZoneId.systemDefault()).toLocalDate()

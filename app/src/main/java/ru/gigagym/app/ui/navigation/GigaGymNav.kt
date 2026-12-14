@@ -3,6 +3,7 @@ package ru.gigagym.app.ui.navigation
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
@@ -25,13 +26,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import ru.gigagym.app.AppContainer
 import ru.gigagym.app.ui.appViewModelFactory
 import ru.gigagym.app.ui.history.HistoryScreen
@@ -117,9 +119,26 @@ fun GigaGymNav(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showTabs = tabs.any { it.pattern == currentRoute }
+    val historyExerciseId = if (currentRoute == Routes.HISTORY) {
+        backStackEntry?.arguments?.getLong("exerciseId") ?: -1L
+    } else {
+        -1L
+    }
+    val showTabs = tabs.any { it.pattern == currentRoute } && historyExerciseId < 0L
     val startDestination = remember {
         if (container.settings.current.onboardingDone) Routes.TODAY else Routes.ONBOARDING
+    }
+
+    fun navigateTab(target: String) {
+        // Без saveState/restoreState: при popUpTo со saveState
+        // стартовая вкладка маппится на вытолкнутый нетабовый стек
+        // (summary/exercise), и restoreState возвращает на него
+        // вместо вкладки. Целимся в Routes.TODAY, т.к. после онбординга
+        // исходный startDestination (ONBOARDING) уже удалён из стека.
+        navController.navigate(target) {
+            popUpTo(Routes.TODAY) { inclusive = false }
+            launchSingleTop = true
+        }
     }
 
     LaunchedEffect(openWorkout) {
@@ -161,22 +180,14 @@ fun GigaGymNav(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0),
         bottomBar = {
             if (showTabs) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     tabs.forEach { tab ->
                         NavigationBarItem(
                             selected = currentRoute == tab.pattern,
-                            onClick = {
-                                // Без saveState/restoreState: при popUpTo со saveState
-                                // стартовая вкладка маппится на вытолкнутый нетабовый стек
-                                // (summary/exercise), и restoreState возвращает на него
-                                // вместо вкладки.
-                                navController.navigate(tab.target) {
-                                    popUpTo(navController.graph.findStartDestination().id)
-                                    launchSingleTop = true
-                                }
-                            },
+                            onClick = { navigateTab(tab.target) },
                             icon = { Icon(tab.icon, contentDescription = null) },
                             label = { Text(tab.label) },
                         )
@@ -202,9 +213,13 @@ fun GigaGymNav(
                     settings = container.settings,
                     repository = container.repository,
                     backup = container.backup,
+                    reminders = container.reminders,
                     onDone = { openSchedule ->
-                        navController.navigate(if (openSchedule) Routes.SCHEDULE else Routes.TODAY) {
+                        navController.navigate(Routes.TODAY) {
                             popUpTo(Routes.ONBOARDING) { inclusive = true }
+                        }
+                        if (openSchedule) {
+                            navController.navigate(Routes.SCHEDULE)
                         }
                     },
                 )
@@ -214,11 +229,12 @@ fun GigaGymNav(
                 val viewModel: TodayViewModel = viewModel(
                     factory = appViewModelFactory {
                         TodayViewModel(
-                            container.repository,
-                            container.settings,
-                            container.health,
-                            container.restTimer,
-                            container.workoutNotifier,
+                            repository = container.repository,
+                            settings = container.settings,
+                            health = container.health,
+                            restTimer = container.restTimer,
+                            workoutNotifier = container.workoutNotifier,
+                            appScope = container.scope,
                         )
                     },
                 )
@@ -226,41 +242,47 @@ fun GigaGymNav(
                     viewModel = viewModel,
                     onOpenSchedule = { navController.navigate(Routes.SCHEDULE) },
                     onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
-                    onStartWorkout = { templateId ->
-                        viewModel.startWorkout(templateId) {
-                            navController.navigate(Routes.WORKOUT)
-                        }
+                    onStartWorkout = { _ ->
+                        navController.navigate(Routes.WORKOUT) { launchSingleTop = true }
                     },
-                    onResumeWorkout = { navController.navigate(Routes.WORKOUT) },
+                    onResumeWorkout = { navController.navigate(Routes.WORKOUT) { launchSingleTop = true } },
                     onFinishedSession = { id ->
                         if (id != null) {
                             navController.navigate(Routes.summary(id)) { popUpTo(Routes.TODAY) }
                         }
                     },
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
-                    onOpenNutrition = {
-                        navController.navigate(Routes.NUTRITION) { launchSingleTop = true }
-                    },
+                    onOpenNutrition = { navigateTab(Routes.NUTRITION) },
                 )
             }
 
             composable(Routes.WORKOUT) {
-                val settings by container.settings.state.collectAsStateWithLifecycle()
+                val workoutPrefsFlow = remember(container.settings) {
+                    container.settings.state
+                        .map { it.keepScreenOn to it.plateWeightsKg }
+                        .distinctUntilChanged()
+                }
+                val workoutPrefs by workoutPrefsFlow.collectAsStateWithLifecycle(
+                    initialValue = container.settings.current.keepScreenOn to
+                        container.settings.current.plateWeightsKg,
+                )
+                val (keepScreenOn, plateWeightsKg) = workoutPrefs
                 val viewModel: WorkoutViewModel = viewModel(
                     factory = appViewModelFactory {
-                WorkoutViewModel(
-                    container.repository,
-                    container.settings,
-                    container.restTimer,
-                    container.health,
-                    container.workoutNotifier,
-                )
+                        WorkoutViewModel(
+                            repository = container.repository,
+                            settings = container.settings,
+                            restTimer = container.restTimer,
+                            health = container.health,
+                            workoutNotifier = container.workoutNotifier,
+                            appScope = container.scope,
+                        )
                     },
                 )
                 WorkoutScreen(
                     viewModel = viewModel,
-                    keepScreenOn = settings.keepScreenOn,
-                    plateWeightsKg = settings.plateWeightsKg,
+                    keepScreenOn = keepScreenOn,
+                    plateWeightsKg = plateWeightsKg,
                     onBack = { backOrHome() },
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
                     onFinished = { id ->
@@ -282,7 +304,7 @@ fun GigaGymNav(
                             navController.navigate(Routes.TODAY) { launchSingleTop = true }
                         }
                     },
-                    onOpenHistory = { navController.navigate(Routes.history()) },
+                    onOpenHistory = { navigateTab(Routes.history()) },
                 )
             }
 
@@ -323,9 +345,7 @@ fun GigaGymNav(
                 NutritionScreen(
                     viewModel = viewModel,
                     onBack = null,
-                    onOpenSettings = {
-                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
-                    },
+                    onOpenSettings = { navigateTab(Routes.SETTINGS) },
                 )
             }
 
@@ -407,6 +427,9 @@ fun GigaGymNav(
                             context = context.applicationContext,
                             updates = container.updates,
                             geminiKeys = container.geminiKeys,
+                            goalReminders = container.goalReminders,
+                            restTimer = container.restTimer,
+                            workoutNotifier = container.workoutNotifier,
                         )
                     },
                 )

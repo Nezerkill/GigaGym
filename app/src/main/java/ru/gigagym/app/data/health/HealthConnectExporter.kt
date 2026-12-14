@@ -16,6 +16,7 @@ import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Mass
+import kotlinx.coroutines.CancellationException
 import ru.gigagym.app.data.repo.GymRepository
 import java.time.Duration
 import java.time.Instant
@@ -122,9 +123,22 @@ class HealthConnectExporter(
 
     /** Автовыгрузка после тренировки: тихо пропускает, если разрешения нет. */
     suspend fun exportIfGranted(): Boolean {
-        val granted = runCatching { grantedPermissions() }.getOrDefault(emptySet())
+        val granted = try {
+            grantedPermissions()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
         if (!permissions.all { it in granted }) return false
-        return runCatching { export() }.isSuccess
+        return try {
+            export()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend fun export(): HealthExportResult {
@@ -136,35 +150,38 @@ class HealthConnectExporter(
         )
         val zone = ZoneId.systemDefault()
 
-        val sessions = repository.sessionsWithDataOnce()
-            .filter { it.session.finishedAt != null }
-            .map { data ->
-                val start = Instant.ofEpochMilli(data.session.startedAt)
-                val end = Instant.ofEpochMilli(data.session.finishedAt!!)
+        val sessions = repository.sessionsOnce()
+            .filter { it.finishedAt != null }
+            .map { session ->
+                val start = Instant.ofEpochMilli(session.startedAt)
+                val rawEnd = Instant.ofEpochMilli(session.finishedAt!!)
+                val end = if (rawEnd.isAfter(start)) rawEnd else start.plusSeconds(1)
                 ExerciseSessionRecord(
                     startTime = start,
                     startZoneOffset = zone.rules.getOffset(start),
                     endTime = end,
                     endZoneOffset = zone.rules.getOffset(end),
-                    metadata = Metadata.activelyRecorded(device, "gigagym-session-${data.session.id}"),
+                    metadata = Metadata.activelyRecorded(device, "gigagym-session-${session.id}"),
                     exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
-                    title = data.session.title,
-                    notes = data.session.note.ifBlank { null },
+                    title = session.title,
+                    notes = session.note.ifBlank { null },
                 )
             }
 
-        val weights = repository.bodyWeightsOnce().map { entry ->
-            val time = LocalDate.ofEpochDay(entry.epochDay)
-                .atTime(LocalTime.NOON)
-                .atZone(zone)
-                .toInstant()
-            WeightRecord(
-                time = time,
-                zoneOffset = zone.rules.getOffset(time),
-                weight = Mass.kilograms(entry.kg),
-                metadata = Metadata.activelyRecorded(device, "gigagym-weight-${entry.id}"),
-            )
-        }
+        val weights = repository.bodyWeightsOnce()
+            .filter { it.kg.isFinite() && it.kg in 1.0..1000.0 }
+            .map { entry ->
+                val time = LocalDate.ofEpochDay(entry.epochDay)
+                    .atTime(LocalTime.NOON)
+                    .atZone(zone)
+                    .toInstant()
+                WeightRecord(
+                    time = time,
+                    zoneOffset = zone.rules.getOffset(time),
+                    weight = Mass.kilograms(entry.kg),
+                    metadata = Metadata.activelyRecorded(device, "gigagym-weight-${entry.id}"),
+                )
+            }
 
         val records: List<Record> = sessions + weights
         records.chunked(MAX_BATCH).forEach { client.insertRecords(it) }
@@ -175,8 +192,13 @@ class HealthConnectExporter(
     /** Какие из прав на чтение уже выданы. */
     suspend fun grantedReadPermissions(): Set<String> {
         if (availability() != HealthAvailability.AVAILABLE) return emptySet()
-        return runCatching { client().permissionController.getGrantedPermissions() }
-            .getOrDefault(emptySet())
+        return try {
+            client().permissionController.getGrantedPermissions().intersect(readPermissions)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
     }
 
     /**
@@ -192,12 +214,21 @@ class HealthConnectExporter(
 
         val sleepMinutes = if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
             val from = now.minus(2, ChronoUnit.DAYS)
-            client.readRecords(
-                ReadRecordsRequest(
-                    recordType = SleepSessionRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(from, now),
-                ),
-            ).records
+            val sleepRecords = mutableListOf<SleepSessionRecord>()
+            var pageToken: String? = null
+            repeat(MAX_SLEEP_PAGES) {
+                val response = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = SleepSessionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(from, now),
+                        pageToken = pageToken,
+                    ),
+                )
+                sleepRecords += response.records
+                pageToken = response.pageToken
+                if (pageToken == null) return@repeat
+            }
+            sleepRecords
                 .filter { it.endTime.isAfter(now.minus(1, ChronoUnit.DAYS)) }
                 .map { TimeInterval(it.startTime, it.endTime) }
                 .let(::totalNonOverlappingMinutes)
@@ -227,8 +258,10 @@ class HealthConnectExporter(
                 ReadRecordsRequest(
                     recordType = RestingHeartRateRecord::class,
                     timeRangeFilter = TimeRangeFilter.between(from, now),
+                    ascendingOrder = false,
+                    pageSize = 1,
                 ),
-            ).records.maxByOrNull { it.time }?.beatsPerMinute?.toInt()
+            ).records.firstOrNull()?.beatsPerMinute?.toInt()
         } else {
             null
         }
@@ -239,8 +272,10 @@ class HealthConnectExporter(
                 ReadRecordsRequest(
                     recordType = WeightRecord::class,
                     timeRangeFilter = TimeRangeFilter.between(from, now),
+                    ascendingOrder = false,
+                    pageSize = 1,
                 ),
-            ).records.maxByOrNull { it.time }?.weight?.inKilograms
+            ).records.firstOrNull()?.weight?.inKilograms
         } else {
             null
         }
@@ -281,8 +316,10 @@ class HealthConnectExporter(
             ReadRecordsRequest(
                 recordType = WeightRecord::class,
                 timeRangeFilter = TimeRangeFilter.between(now.minus(30, ChronoUnit.DAYS), now),
+                ascendingOrder = false,
+                pageSize = 1,
             ),
-        ).records.maxByOrNull { it.time } ?: return null
+        ).records.firstOrNull() ?: return null
         val epochDay = record.time.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
         return record.weight.inKilograms to epochDay
     }
@@ -291,6 +328,7 @@ class HealthConnectExporter(
 
     private companion object {
         const val MAX_BATCH = 500
+        const val MAX_SLEEP_PAGES = 10
     }
 }
 

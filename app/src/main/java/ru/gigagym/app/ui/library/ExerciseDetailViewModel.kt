@@ -48,16 +48,10 @@ class ExerciseDetailViewModel(
         repository.sessions,
         repository.observePainMarksFor(exerciseId),
     ) { exercise, sessions, painEntities ->
-        val relevant = sessions
-            .filter { session ->
-                session.session.finishedAt != null && session.sets.any { it.exerciseId == exerciseId }
-            }
-            .map {
-                HistoryMapper.toDomain(
-                    it,
-                    timedExerciseIds = if (exercise?.isTimed == true) setOf(exerciseId) else emptySet(),
-                )
-            }
+        val finished = sessions.filter { it.session.finishedAt != null }
+        val timedIds = if (exercise?.isTimed == true) setOf(exerciseId) else emptySet()
+        val relevant = HistoryMapper.byExercise(finished, timedIds)[exerciseId]
+            .orEmpty()
             .sortedByDescending { it.date }
         val painMarks = painEntities.mapNotNull { entity ->
             PainTracking.parseZone(entity.zone)?.let { zone ->

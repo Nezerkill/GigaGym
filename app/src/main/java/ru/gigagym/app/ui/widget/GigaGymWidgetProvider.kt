@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import ru.gigagym.app.GigaGymApp
 import ru.gigagym.app.MainActivity
 import ru.gigagym.app.R
+import ru.gigagym.app.domain.Deload
 import ru.gigagym.app.domain.PlanDay
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.Streak
@@ -126,7 +127,7 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
                 onDone()
                 return
             }
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            updateScope.launch {
                 try {
                     val snapshot = runCatching { loadSnapshot(context) }.getOrNull() ?: return@launch
                     val manager = AppWidgetManager.getInstance(context)
@@ -161,11 +162,16 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
                 it.template.dayOfWeek == today.dayOfWeek.value
             }
 
+            val settingsState = app.container.settings.current
+            val deloadActive = settingsState.deloadEnabled &&
+                settingsState.deloadWeekStartEpochDay == Schedule.weekStart(today).toEpochDay()
             val source = active ?: todaySession
             val planned = source?.sessionExercises
                 ?.filterNot { it.isSkipped }
                 ?.sumOf { it.plannedSets }
-                ?: todayTemplate?.items?.sumOf { it.sets }
+                ?: todayTemplate?.items?.sumOf {
+                    if (deloadActive) Deload.reducedSets(it.sets) else it.sets
+                }
                 ?: 0
             val done = source?.workingSets?.size ?: 0
 
@@ -304,7 +310,9 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
         /** Кнопка «Начать»: стартует тренировку с сегодняшним шаблоном. */
         private fun startTemplate(context: Context, templateId: Long?): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(MainActivity.EXTRA_START_TEMPLATE_ID, templateId ?: -1L)
             }
             return PendingIntent.getActivity(
@@ -317,7 +325,9 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
 
         private fun openApp(context: Context, openWorkout: Boolean): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(MainActivity.EXTRA_OPEN_WORKOUT, openWorkout)
             }
             return PendingIntent.getActivity(

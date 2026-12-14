@@ -215,21 +215,43 @@ class MigrationTest {
     }
 
     @Test
-    fun `миграция 6 в 7 создаёт таблицу питания`() {
+    fun `миграция 6 в 7 создаёт таблицу питания с дефолтами`() {
         createSchema(schema(6))
 
         MigrationSql.V6_TO_V7.forEach(::exec)
 
+        exec(
+            """
+            INSERT INTO nutrition_entries (epochDay, name, grams, kcal, proteinG, fatG, carbsG, createdAt)
+            VALUES (20000, 'Овсянка', 250.0, 180, 6.0, 3.0, 32.0, 1000)
+            """.trimIndent(),
+        )
+        assertEquals(1, count("nutrition_entries"))
+        assertEquals("SNACK", text("SELECT meal FROM nutrition_entries WHERE name = 'Овсянка'"))
+        assertSchemaMatches(schema(7))
+    }
+
+    @Test
+    fun `сквозная миграция 1 в 7 сохраняет данные и совпадает со схемой`() {
+        createSchema(schema(1))
+        insertV1Data()
+
+        MigrationSql.V1_TO_V2.forEach(::exec)
+        MigrationSql.V2_TO_V3.forEach(::exec)
+        MigrationSql.V3_TO_V4.forEach(::exec)
+        MigrationSql.V4_TO_V5.forEach(::exec)
+        MigrationSql.V5_TO_V6.forEach(::exec)
+        MigrationSql.V6_TO_V7.forEach(::exec)
+
+        assertEquals(2, count("exercises"))
+        assertEquals(1, count("sessions"))
+        assertEquals(6, count("set_logs"))
+        assertEquals("DOUBLE", text("SELECT progression FROM exercises WHERE id = 1"))
         assertEquals(0, count("nutrition_entries"))
         assertSchemaMatches(schema(7))
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun migrationV3ToV4(): List<String> {
-        val field = MigrationSql::class.java.getDeclaredField("V3_TO_V4")
-        field.isAccessible = true
-        return field.get(MigrationSql) as List<String>
-    }
+    private fun migrationV3ToV4(): List<String> = MigrationSql.V3_TO_V4
 
     // ------------------------------------------------------------------ данные
 

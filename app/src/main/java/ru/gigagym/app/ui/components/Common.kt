@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -370,7 +371,10 @@ fun StepperRow(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
                     modifier = if (onValueClick != null) {
-                        Modifier.clip(RoundedCornerShape(8.dp))
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onValueClick)
+                            .padding(horizontal = 6.dp)
                     } else Modifier,
                 )
                 Spacer(Modifier.width(4.dp))

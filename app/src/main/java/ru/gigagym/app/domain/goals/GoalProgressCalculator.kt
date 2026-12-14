@@ -44,10 +44,15 @@ object GoalProgressCalculator {
             .map { GoalProgressPoint(it.epochDay, label(it, spec, compound), score(it)) }
         val best = if (spec.type == GoalCriterionType.MANUAL_TEST) afterStart.lastOrNull()
         else afterStart.maxByOrNull { score(it) }
-        val percent = best?.let(::score) ?: 0
+        val sameDayStartCandidate = baseline?.takeIf {
+            afterStart.isEmpty() && it.epochDay == spec.startEpochDay &&
+                (compound || spec.condition == GoalCondition.AT_LEAST)
+        }
+        val effectiveBest = best ?: sameDayStartCandidate
+        val percent = effectiveBest?.let(::score) ?: 0
         val baselineSatisfied = baseline?.let(::score) == 100
         val completedWithoutPostStart = baselineSatisfied && afterStart.isEmpty()
-        val current = best ?: if (completedWithoutPostStart) baseline else null
+        val current = effectiveBest ?: if (completedWithoutPostStart) baseline else null
         val targetLabel = if (compound) listOfNotNull(
             spec.targetWeightKg?.let { "${it.format()} кг" },
             spec.targetQuantity?.let { "${it.format()} ${spec.unit.displayName}" },

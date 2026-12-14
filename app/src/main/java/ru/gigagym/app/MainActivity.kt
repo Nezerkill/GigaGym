@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
     private val openGoalId = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // После смерти процесса система заново отдаёт исходный Intent, поэтому
         // extra виджета/ярлыка применяем только при первом создании.
@@ -38,16 +40,19 @@ class MainActivity : ComponentActivity() {
             openGoalId.value = goalId
         }
         val container = (application as GigaGymApp).container
-        // Подписываемся только на тему: иначе любое изменение настроек
+        // Подписываемся только на параметры темы: иначе любое изменение настроек
         // (напоминания, разгрузка) рекомпозировало всё дерево приложения.
         // Операторы flow строим вне композиции — иначе они пересоздаются на каждой рекомпозиции.
-        val themeModeFlow = container.settings.state
-            .map { it.themeMode }
+        val themePrefsFlow = container.settings.state
+            .map { it.themeMode to it.dynamicColor }
             .distinctUntilChanged()
         setContent {
-            val themeMode by themeModeFlow
-                .collectAsStateWithLifecycle(initialValue = container.settings.current.themeMode)
-            GigaGymTheme(mode = themeMode) {
+            val themePrefs by themePrefsFlow
+                .collectAsStateWithLifecycle(
+                    initialValue = container.settings.current.themeMode to
+                        container.settings.current.dynamicColor,
+                )
+            GigaGymTheme(mode = themePrefs.first, dynamicColor = themePrefs.second) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,

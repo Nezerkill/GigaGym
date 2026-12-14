@@ -331,4 +331,26 @@ class RestTimerTest {
         assertTrue(host.calls.contains("hideCountdown"))
         job.cancel()
     }
+
+    @Test
+    fun `subtracting past zero skips cleanly instead of posting zero countdown`() = runTest {
+        val host = FakeHost()
+        val store = FakeStore()
+        var now = 1_000L
+        val timer = RestTimer(backgroundScope, host, store) { now }
+
+        timer.start(30, "Присед")
+        now = 2_000L
+        host.calls.clear()
+
+        timer.add(-30)
+
+        assertFalse(timer.state.value.isResting)
+        assertEquals(0, timer.state.value.remaining)
+        assertTrue(store.snapshot == null)
+        assertTrue(host.calls.contains("cancelAlarm"))
+        assertTrue(host.calls.contains("hideCountdown"))
+        assertFalse(host.calls.any { it.startsWith("showCountdown") })
+        backgroundScope.coroutineContext.cancelChildren()
+    }
 }

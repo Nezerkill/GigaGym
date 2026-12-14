@@ -162,7 +162,9 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
             val days = state.value.dayPlans.mapIndexedNotNull { index, plan ->
                 if (plan != null) index + 1 else null
             }.ifEmpty { listOf(1, 3, 5) }
-            val catalog = repository.exercisesOnce().map {
+            val catalog = repository.exercisesOnce()
+                .filter { !it.isArchived }
+                .map {
                 PlanExercise(
                     name = it.name,
                     muscleGroup = it.muscleGroup,

@@ -2,6 +2,7 @@ package ru.gigagym.app.data.reminder
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -143,6 +144,7 @@ class RestTimer(
             exerciseName = snapshot.exerciseName,
         )
         host.showCountdown(remaining, _state.value.total, snapshot.exerciseName)
+        host.scheduleAlarm(remaining, snapshot.exerciseName)
         runTicker()
     }
 
@@ -189,6 +191,10 @@ class RestTimer(
         if (!current.isResting) return
         deadlineMs = (deadlineMs ?: now()) + seconds * 1000L
         val newRemaining = remainingLocked()
+        if (newRemaining <= 0) {
+            skip()
+            return
+        }
         _state.value = current.copy(remaining = newRemaining, total = maxOf(current.total, newRemaining))
         host.showCountdown(newRemaining, _state.value.total, current.exerciseName)
         host.scheduleAlarm(newRemaining, current.exerciseName.orEmpty())
@@ -283,16 +289,16 @@ class PrefsRestTimerStore(context: Context) : RestTimerStore {
     }
 
     override fun save(snapshot: RestTimerSnapshot) {
-        prefs.edit()
-            .putInt(KEY_REMAINING, snapshot.remainingSec)
-            .putInt(KEY_TOTAL, snapshot.total)
-            .putString(KEY_NAME, snapshot.exerciseName)
-            .putLong(KEY_SAVED_AT, snapshot.savedAtElapsedMs)
-            .apply()
+        prefs.edit {
+            putInt(KEY_REMAINING, snapshot.remainingSec)
+            putInt(KEY_TOTAL, snapshot.total)
+            putString(KEY_NAME, snapshot.exerciseName)
+            putLong(KEY_SAVED_AT, snapshot.savedAtElapsedMs)
+        }
     }
 
     override fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
     }
 
     private companion object {

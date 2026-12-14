@@ -76,6 +76,7 @@ object WarmupCalculator {
             add(WarmupSet(light, repsLight))
             add(WarmupSet(heavy, repsHeavy))
         }
+            .filter { it.weightKg < workingWeightKg - 0.001 }
             .distinctBy { it.weightKg }
             .sortedBy { it.weightKg }
     }
@@ -84,6 +85,6 @@ object WarmupCalculator {
     private fun snapToPlates(weightKg: Double, baseKg: Double, loadStepKg: Double): Double {
         if (loadStepKg <= 0.0) return weightKg
         val steps = Math.round((weightKg - baseKg) / loadStepKg)
-        return baseKg + steps * loadStepKg
+        return (baseKg + steps * loadStepKg).coerceAtLeast(baseKg)
     }
 }

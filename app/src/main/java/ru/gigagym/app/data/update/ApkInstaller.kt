@@ -3,9 +3,9 @@ package ru.gigagym.app.data.update
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import java.io.File
 
 /** Результат запуска системного установщика APK. */
@@ -50,21 +50,25 @@ class AndroidApkInstaller(private val context: Context) : ApkInstaller {
         return try {
             context.startActivity(intent)
             InstallLaunch.Started
-        } catch (error: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             InstallLaunch.Failed("Не удалось запустить установщик")
+        } catch (_: SecurityException) {
+            InstallLaunch.Failed("Нет прав для запуска установщика")
         }
     }
 
     /** Открывает страницу релиза только для HTTPS-адресов GitHub. */
     override fun openReleasePage(url: String): Boolean {
         if (!isAllowedGitHubUrl(url)) return false
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
             context.startActivity(intent)
             true
-        } catch (error: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
             false
         }
     }
@@ -72,14 +76,16 @@ class AndroidApkInstaller(private val context: Context) : ApkInstaller {
     private fun requestInstallPermission(): InstallLaunch {
         val intent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:${context.packageName}"),
+            "package:${context.packageName}".toUri(),
         ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
             context.startActivity(intent)
             InstallLaunch.PermissionRequired
-        } catch (error: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
+            InstallLaunch.Failed("Не удалось открыть настройки установки")
+        } catch (_: SecurityException) {
             InstallLaunch.Failed("Не удалось открыть настройки установки")
         }
     }

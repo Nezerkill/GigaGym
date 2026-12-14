@@ -21,7 +21,7 @@ import ru.gigagym.app.ui.theme.GigaGymTheme
 
 /**
  * Пояснение для Health Connect (Android 14+ показывает его по системной ссылке
- * «Подробнее»). Приложение только записывает тренировки и вес, без чтения.
+ * «Подробнее»).
  */
 class PermissionsRationaleActivity : ComponentActivity() {
 
@@ -46,9 +46,10 @@ class PermissionsRationaleActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineSmall,
                         )
                         Text(
-                            "GigaGym записывает в Health Connect только завершённые тренировки " +
-                                "и замеры веса. Приложение не читает данные из Health Connect " +
-                                "и не отправляет их в сеть.",
+                            "GigaGym записывает в Health Connect завершённые тренировки и замеры веса, " +
+                                "а с вашего разрешения читает сон, шаги, пульс покоя и вес для оценки " +
+                                "готовности и синхронизации веса. Данные Health Connect остаются на устройстве " +
+                                "и не отправляются в сеть.",
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Button(

@@ -1,6 +1,7 @@
 package ru.gigagym.app.data.update
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.serialization.json.Json
 
 /**
@@ -36,7 +37,7 @@ class SharedPreferencesUpdateStore(context: Context) : UpdateStore {
     override fun lastCheckMillis(): Long = prefs.getLong(KEY_LAST_CHECK, 0L)
 
     override fun saveLastCheck(millis: Long) {
-        prefs.edit().putLong(KEY_LAST_CHECK, millis).apply()
+        prefs.edit { putLong(KEY_LAST_CHECK, millis) }
     }
 
     override fun cachedRelease(): ReleaseInfo? {
@@ -46,11 +47,11 @@ class SharedPreferencesUpdateStore(context: Context) : UpdateStore {
 
     override fun saveRelease(release: ReleaseInfo) {
         val encoded = json.encodeToString(ReleaseInfo.serializer(), release)
-        prefs.edit().putString(KEY_RELEASE, encoded).apply()
+        prefs.edit { putString(KEY_RELEASE, encoded) }
     }
 
     override fun clearRelease() {
-        prefs.edit().remove(KEY_RELEASE).apply()
+        prefs.edit { remove(KEY_RELEASE) }
     }
 
     companion object {

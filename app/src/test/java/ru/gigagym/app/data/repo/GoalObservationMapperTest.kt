@@ -258,4 +258,43 @@ class GoalObservationMapperTest {
         )
         assertEquals(listOf(3, 9), result.map { it.epochDay })
     }
+
+    @Test
+    fun `exercise observations use best targetSets sets and reflect sub-target weight progress`() {
+        val target = criterion("EXERCISE", "REPS", "REPS", 7).copy(
+            targetWeightKg = 80.0,
+            targetQuantity = 10.0,
+            targetSets = 3,
+        )
+        val extraFatiguedSet = session(
+            1, 20,
+            sets = arrayOf(
+                set(1, 1, reps = 10, weight = 80.0),
+                set(2, 1, reps = 10, weight = 80.0),
+                set(3, 1, reps = 10, weight = 80.0),
+                set(4, 1, reps = 6, weight = 80.0),
+            ),
+        )
+        val lighterWeight = session(
+            2, 21,
+            sets = arrayOf(
+                set(5, 2, reps = 10, weight = 75.0),
+                set(6, 2, reps = 10, weight = 75.0),
+                set(7, 2, reps = 10, weight = 75.0),
+            ),
+        )
+
+        val observations = GoalObservationMapper.toObservations(
+            target,
+            0,
+            listOf(extraFatiguedSet, lighterWeight),
+            listOf(exercise),
+        )
+
+        assertEquals(2, observations.size)
+        assertEquals(10.0, observations[0].quantity!!, 0.001)
+        assertEquals(3, observations[0].sets)
+        assertEquals(75.0, observations[1].weightKg!!, 0.001)
+        assertEquals(10.0, observations[1].quantity!!, 0.001)
+    }
 }

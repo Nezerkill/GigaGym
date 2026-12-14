@@ -127,5 +127,48 @@ class GeminiNutritionClientTest {
         assertTrue(client.parse("не json") is NutritionAnalysis.Failure)
         assertTrue(client.parse(geminiResponse("не json")) is NutritionAnalysis.Failure)
         assertTrue(client.parse(geminiResponse("[]")) is NutritionAnalysis.Failure)
+        assertTrue(client.parse("[]") is NutritionAnalysis.Failure)
+        assertTrue(client.parse("""{"candidates":null}""") is NutritionAnalysis.Failure)
+    }
+
+    @Test
+    fun `api key is passed separately and never embedded in url`() = runBlocking {
+        var capturedUrl: String? = null
+        var capturedKey: String? = null
+        val client = GeminiNutritionClient(
+            send = { url, apiKey, _ ->
+                capturedUrl = url
+                capturedKey = apiKey
+                geminiResponse(
+                    """[{"name":"Творог","grams":150,"kcal":165.6,"protein":24,"fat":-2,"carbs":4}]""",
+                )
+            },
+        )
+
+        val result = client.analyze("творог", "  secret-key  ")
+
+        assertTrue(result is NutritionAnalysis.Success)
+        assertEquals("secret-key", capturedKey)
+        assertFalse(capturedUrl!!.contains("secret-key"))
+        assertFalse(capturedUrl!!.contains("?key="))
+        val item = (result as NutritionAnalysis.Success).items.single()
+        assertEquals(166, item.kcal)
+        assertEquals(0.0, item.fatG, 0.001)
+    }
+
+    @Test
+    fun `non 404 error does not fall back to another model`() = runBlocking {
+        var calls = 0
+        val client = GeminiNutritionClient(
+            transport = { _, _ ->
+                calls++
+                error("Gemini API: 401 UNAUTHENTICATED")
+            },
+        )
+
+        val result = client.analyze("суп", "bad-key")
+
+        assertTrue(result is NutritionAnalysis.Failure)
+        assertEquals(1, calls)
     }
 }

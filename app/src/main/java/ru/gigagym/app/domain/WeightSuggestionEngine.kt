@@ -113,6 +113,16 @@ object WeightSuggestionEngine {
             candidate
         }
 
+        val decreasedWeight = run {
+            var candidate = loadable(lastWeight - plan.stepKg)
+            if (loadStepKg > 0.0 && lastWeight > minWeightKg + 0.001) {
+                while (candidate > lastWeight - loadStepKg + 0.001 && candidate > minWeightKg + 0.001) {
+                    candidate = loadable(candidate - loadStepKg)
+                }
+            }
+            candidate
+        }
+
         val effectiveWeight = deloadFactor?.let { loadable(roundToStep(lastWeight * it, plan.stepKg)) }
 
         // Линейная схема прибавляет шаг после выполненной тренировки, фиксированная
@@ -140,7 +150,7 @@ object WeightSuggestionEngine {
             )
 
             thisFail && previousFail -> WeightSuggestion(
-                weightKg = loadable(lastWeight - plan.stepKg),
+                weightKg = if (plan.isTimed) lastWeight else decreasedWeight,
                 kind = SuggestionKind.DECREASE,
                 reason = if (plan.isTimed) {
                     "Два раза подряд не вышло продержаться ${plan.repMin} с."
@@ -150,7 +160,7 @@ object WeightSuggestionEngine {
                 advice = if (plan.isTimed) {
                     "Сократи время до ${plan.repMin} с и вернись в диапазон ${plan.repMin}–${plan.repMax} с."
                 } else {
-                    "Снизь до ${loadable(lastWeight - plan.stepKg).format()} кг и вернись в диапазон ${plan.repMin}–${plan.repMax}."
+                    "Снизь до ${decreasedWeight.format()} кг и вернись в диапазон ${plan.repMin}–${plan.repMax}."
                 },
                 targetReps = plan.repMin..plan.repMax,
                 lastWeightKg = lastWeight,

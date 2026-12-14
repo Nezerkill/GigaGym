@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -17,17 +18,35 @@ android {
         applicationId = "ru.gigagym.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.9.1"
-        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+        versionCode = 19
+        versionName = "1.10.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")
         }
     }
 
     signingConfigs {
-        // Локальная release-сборка: своего ключа в проекте нет, поэтому
-        // используем debug-keystore. Для публикации заменить на релизный ключ.
+        // Релизная подпись из keystore.properties или переменных окружения.
+        // Если ключ не настроен, локальная сборка использует ~/.android/debug.keystore.
+        val keystoreProps = Properties().apply {
+            val file = rootProject.file("keystore.properties")
+            if (file.isFile) file.inputStream().use(::load)
+        }
+        val releaseStorePath = System.getenv("GIGAGYM_KEYSTORE_FILE")
+            ?: keystoreProps.getProperty("storeFile")
+        val releaseStoreFile = releaseStorePath?.let(::File)?.takeIf { it.isFile }
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = System.getenv("GIGAGYM_KEYSTORE_PASSWORD")
+                    ?: keystoreProps.getProperty("storePassword")
+                keyAlias = System.getenv("GIGAGYM_KEY_ALIAS")
+                    ?: keystoreProps.getProperty("keyAlias")
+                keyPassword = System.getenv("GIGAGYM_KEY_PASSWORD")
+                    ?: keystoreProps.getProperty("keyPassword")
+            }
+        }
         create("localRelease") {
             val debugKeystore = File(System.getProperty("user.home"), ".android/debug.keystore")
             if (debugKeystore.exists()) {
@@ -43,7 +62,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("localRelease")
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("localRelease")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

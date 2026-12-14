@@ -65,7 +65,6 @@ import ru.gigagym.app.ui.components.StatTile
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.ui.util.DateField
-import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural

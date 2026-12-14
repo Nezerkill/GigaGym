@@ -1,21 +1,24 @@
 package ru.gigagym.app.data.nutrition
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.roundToInt
 
 /** Одно блюдо или продукт из оценки Gemini. */
 data class NutritionItem(
@@ -38,8 +41,12 @@ sealed interface NutritionAnalysis {
  * анализ недоступен, дневник можно вести вручную.
  */
 class GeminiNutritionClient(
-    private val transport: suspend (url: String, body: String) -> String = ::httpPost,
+    private val send: suspend (url: String, apiKey: String, body: String) -> String = ::httpPost,
 ) {
+
+    constructor(transport: suspend (url: String, body: String) -> String) : this(
+        send = { url, _, body -> transport(url, body) },
+    )
 
     suspend fun analyze(
         description: String,
@@ -47,7 +54,8 @@ class GeminiNutritionClient(
         imageBase64: String? = null,
         mimeType: String = "image/jpeg",
     ): NutritionAnalysis {
-        if (apiKey.isBlank()) return NutritionAnalysis.Failure("Добавь ключ Gemini API в настройках")
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) return NutritionAnalysis.Failure("Добавь ключ Gemini API в настройках")
         if (description.isBlank() && imageBase64 == null) {
             return NutritionAnalysis.Failure("Опиши еду или приложи фото")
         }
@@ -94,11 +102,14 @@ class GeminiNutritionClient(
         // быстрая дешёвая модель, затем запасная, если первая недоступна (404).
         var lastFailure: NutritionAnalysis.Failure? = null
         for ((index, model) in MODELS.withIndex()) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            val result = runCatching { transport(url, body) }.fold(
-                onSuccess = ::parse,
-                onFailure = { NutritionAnalysis.Failure(it.message ?: "Нет связи с Gemini") },
-            )
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+            val result = try {
+                parse(send(url, trimmedKey, body))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                NutritionAnalysis.Failure(failure.message ?: "Нет связи с Gemini")
+            }
             if (result is NutritionAnalysis.Success) return result
             lastFailure = result as NutritionAnalysis.Failure
             val modelGone = lastFailure.message.contains("404") ||
@@ -110,30 +121,39 @@ class GeminiNutritionClient(
 
     /** Разбирает ответ Gemini: текст с JSON-массивом лежит в candidates[0].content.parts[0]. */
     fun parse(raw: String): NutritionAnalysis {
-        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull()
+        val root = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
             ?: return NutritionAnalysis.Failure("Непонятный ответ Gemini")
-        val text = root.jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("content")?.jsonObject?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("text")?.jsonPrimitive?.contentOrNull
+        val candidates = root["candidates"] as? JsonArray
+        val firstCandidate = candidates?.firstOrNull() as? JsonObject
+        val content = firstCandidate?.get("content") as? JsonObject
+        val parts = content?.get("parts") as? JsonArray
+        val firstPart = parts?.firstOrNull() as? JsonObject
+        val text = (firstPart?.get("text") as? JsonPrimitive)?.contentOrNull
             ?: return NutritionAnalysis.Failure("Gemini не вернул оценку")
 
         val cleaned = text.trim()
             .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val array = runCatching { Json.parseToJsonElement(cleaned).jsonArray }.getOrNull()
+        val array = runCatching { Json.parseToJsonElement(cleaned) as? JsonArray }.getOrNull()
             ?: return NutritionAnalysis.Failure("Gemini вернул не JSON")
 
         val items = array.mapNotNull { element ->
-            runCatching {
-                val o = element.jsonObject
-                NutritionItem(
-                    name = o["name"]?.jsonPrimitive?.contentOrNull?.take(120) ?: return@runCatching null,
-                    grams = o["grams"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                    kcal = o["kcal"]?.jsonPrimitive?.intOrNull ?: 0,
-                    proteinG = o["protein"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                    fatG = o["fat"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                    carbsG = o["carbs"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                )
-            }.getOrNull()
+            val o = element as? JsonObject ?: return@mapNotNull null
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?.takeIf { it.isNotBlank() }?.take(120)
+                ?: return@mapNotNull null
+            val grams = nonNegativeDouble(o["grams"]).coerceAtMost(10_000.0)
+            val kcal = nonNegativeDouble(o["kcal"]).roundToInt().coerceIn(0, 20_000)
+            val protein = nonNegativeDouble(o["protein"]).coerceAtMost(2_000.0)
+            val fat = nonNegativeDouble(o["fat"]).coerceAtMost(2_000.0)
+            val carbs = nonNegativeDouble(o["carbs"]).coerceAtMost(2_000.0)
+            NutritionItem(
+                name = name,
+                grams = grams,
+                kcal = kcal,
+                proteinG = protein,
+                fatG = fat,
+                carbsG = carbs,
+            )
         }
         return if (items.isEmpty()) {
             NutritionAnalysis.Failure("Не удалось разобрать блюда")
@@ -142,28 +162,58 @@ class GeminiNutritionClient(
         }
     }
 
+    private fun nonNegativeDouble(element: kotlinx.serialization.json.JsonElement?): Double =
+        (element as? JsonPrimitive)?.doubleOrNull
+            ?.takeIf(Double::isFinite)
+            ?.coerceAtLeast(0.0)
+            ?: 0.0
+
     private companion object {
         /** Актуальные модели на декабрь 2026: сначала дешёвая, затем запасная. */
         val MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
     }
 }
 
-private suspend fun httpPost(url: String, body: String): String = withContext(Dispatchers.IO) {
-    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        doOutput = true
-        setRequestProperty("Content-Type", "application/json")
+private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+private fun readLimitedUtf8(stream: InputStream?, maxBytes: Int = MAX_RESPONSE_BYTES): String {
+    if (stream == null) return ""
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    stream.use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            val allowed = minOf(read, maxBytes - total)
+            if (allowed > 0) {
+                out.write(buffer, 0, allowed)
+                total += allowed
+            }
+            if (total >= maxBytes) break
+        }
     }
-    try {
-        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) error("Gemini API: $code ${text.take(160)}")
-        text
-    } finally {
-        connection.disconnect()
-    }
+    return out.toString(Charsets.UTF_8.name())
 }
+
+private suspend fun httpPost(url: String, apiKey: String, body: String): String =
+    withContext(Dispatchers.IO) {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        try {
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = readLimitedUtf8(stream)
+            if (code !in 200..299) error("Gemini API: $code ${text.take(160)}")
+            text
+        } finally {
+            connection.disconnect()
+        }
+    }

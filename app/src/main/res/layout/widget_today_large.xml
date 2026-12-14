@@ -29,7 +29,7 @@
             android:layout_marginStart="6dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="План на сегодня"
+            android:text="@string/widget_placeholder_status"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="12sp" />
     </LinearLayout>
@@ -41,7 +41,7 @@
         android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Тренировка"
+        android:text="@string/widget_placeholder_title"
         android:textColor="?android:attr/textColorPrimary"
         android:textSize="16sp"
         android:textStyle="bold" />
@@ -52,7 +52,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:maxLines="1"
-        android:text="0 / 24"
+        android:text="@string/widget_placeholder_progress"
         android:textColor="?android:attr/colorPrimary"
         android:textSize="22sp"
         android:textStyle="bold" />
@@ -74,7 +74,7 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Серия: 0 нед."
+        android:text="@string/widget_placeholder_streak"
         android:textColor="?android:attr/textColorSecondary"
         android:textSize="12sp" />
 
@@ -87,7 +87,7 @@
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:text="Начать тренировку"
+        android:text="@string/widget_placeholder_button"
         android:textColor="?android:attr/textColorPrimaryInverse"
         android:textSize="14sp"
         android:textStyle="bold"

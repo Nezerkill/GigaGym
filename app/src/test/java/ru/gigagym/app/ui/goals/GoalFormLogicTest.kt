@@ -60,6 +60,14 @@ class GoalFormLogicTest {
             "Интервал напоминаний должен быть больше нуля.",
             GoalFormLogic.validate(form(criterion("MANUAL_TEST", "count")).copy(reminderIntervalDays = "0")),
         )
+        assertNull(
+            GoalFormLogic.validate(
+                form(criterion("MANUAL_TEST", "count")).copy(
+                    remindersEnabled = false,
+                    reminderIntervalDays = "",
+                ),
+            ),
+        )
     }
 
     @Test

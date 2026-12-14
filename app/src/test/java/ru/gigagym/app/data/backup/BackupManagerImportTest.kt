@@ -391,6 +391,98 @@ class BackupManagerImportTest {
         assertNull(exported.exercises.single().machinePhotoBase64)
     }
 
+    @Test
+    fun roundTripsNutritionAndSanitizesOutOfRangeFieldsAndDuplicates() = runBlocking {
+        val payload = BackupPayload(
+            schema = BackupManager.SCHEMA_VERSION,
+            exercises = listOf(
+                exerciseDto(id = 1).copy(repMin = 999, repMax = 50),
+                exerciseDto(id = 1).copy(name = "Дубликат ID"),
+            ),
+            bodyWeights = listOf(
+                BodyWeightDto(id = 1, epochDay = 20_000, kg = 80.0),
+                BodyWeightDto(id = 2, epochDay = 20_000, kg = 81.5),
+            ),
+            nutrition = listOf(
+                NutritionDto(
+                    id = 5,
+                    epochDay = 20_000,
+                    meal = "LUNCH",
+                    name = "Курица с рисом",
+                    grams = 320.0,
+                    kcal = 480,
+                    proteinG = 42.0,
+                    fatG = 8.0,
+                    carbsG = 55.0,
+                    createdAt = 123L,
+                ),
+                NutritionDto(
+                    id = 6,
+                    epochDay = 20_000,
+                    meal = "UNKNOWN_MEAL",
+                    name = "Перекус",
+                    grams = -10.0,
+                    kcal = 99_999,
+                    proteinG = -5.0,
+                ),
+            ),
+        )
+
+        val result = manager.importJson(encode(payload))
+
+        assertTrue(result.success)
+        assertEquals(1, db.exerciseDao().allOnce().size)
+        assertEquals(600, db.exerciseDao().allOnce().single().repMin)
+        assertEquals(600, db.exerciseDao().allOnce().single().repMax)
+        assertEquals(1, db.metricsDao().weightsOnce().size)
+        assertEquals(81.5, db.metricsDao().weightsOnce().single().kg, 0.001)
+        val entries = db.nutritionDao().allOnce().sortedBy { it.id }
+        assertEquals(2, entries.size)
+        assertEquals("LUNCH", entries[0].meal)
+        assertEquals(480, entries[0].kcal)
+        assertEquals("SNACK", entries[1].meal)
+        assertEquals(0.0, entries[1].grams, 0.001)
+        assertEquals(20_000, entries[1].kcal)
+        assertEquals(0.0, entries[1].proteinG, 0.001)
+
+        val exported = manager.exportPayload()
+        assertEquals(2, exported.nutrition.size)
+    }
+
+    @Test
+    fun exportCsvSanitizesFormulasCarriageReturnsAndIncludesDistance() = runBlocking {
+        db.exerciseDao().insertAll(listOf(oldExerciseEntity().copy(id = 1, name = "=SUM(A1)\r\nЖим")))
+        val sessionId = db.sessionDao().upsertSession(
+            ru.gigagym.app.data.db.entity.SessionEntity(
+                id = 10,
+                startedAt = 1_700_000_000_000L,
+                finishedAt = 1_700_000_600_000L,
+                title = "День 1",
+            ),
+        )
+        db.sessionDao().upsertSet(
+            ru.gigagym.app.data.db.entity.SetLogEntity(
+                sessionId = sessionId,
+                exerciseId = 1,
+                setNumber = 1,
+                weightKg = 24.0,
+                reps = 0,
+                durationSeconds = 30,
+                distanceMeters = 40.5,
+                note = "+формула",
+                loggedAt = 1_700_000_100_000L,
+            ),
+        )
+
+        val csv = manager.exportCsv()
+
+        assertTrue(csv.contains("Секунды;Дистанция, м"))
+        assertTrue(csv.contains("'=SUM(A1) Жим"))
+        assertTrue(csv.contains(";30;40,5;"))
+        assertTrue(csv.contains("'+формула"))
+        assertTrue(!csv.contains('\r'))
+    }
+
     private fun encode(payload: BackupPayload): String =
         json.encodeToString(BackupPayload.serializer(), payload)
 

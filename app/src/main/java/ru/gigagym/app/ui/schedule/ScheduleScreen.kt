@@ -68,7 +68,6 @@ import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.library.ExercisePickerSheet
 import ru.gigagym.app.ui.util.ConfirmDialog
-import ru.gigagym.app.ui.util.numberInputDialog
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
 

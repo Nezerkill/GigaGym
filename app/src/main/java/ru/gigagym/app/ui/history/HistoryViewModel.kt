@@ -236,12 +236,14 @@ class HistoryViewModel(
             .map { (month, list) ->
                 MonthSessionsUi(month, Dates.monthTitle(month.atDay(1)), list)
             }
-        val filterOptions = exercises
-            .filter { exercise ->
-                dated.any { (session, _) ->
-                    session.sets.any { it.exerciseId == exercise.id && it.isCompleted }
-                }
+        val usedExerciseIds = HashSet<Long>()
+        dated.forEach { (session, _) ->
+            session.sets.forEach { set ->
+                if (set.isCompleted) usedExerciseIds.add(set.exerciseId)
             }
+        }
+        val filterOptions = exercises
+            .filter { it.id in usedExerciseIds }
             .sortedBy { it.name }
             .map { ExerciseFilterOption(it.id, it.name) }
 

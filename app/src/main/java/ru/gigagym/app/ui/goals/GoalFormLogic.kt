@@ -65,7 +65,7 @@ object GoalFormLogic {
             return "Срок не может быть раньше даты начала."
         }
         if (form.aggregation !in setOf("AVERAGE", "MINIMUM")) return "Выберите способ расчёта прогресса."
-        if (form.reminderIntervalDays.toIntOrNull()?.let { it > 0 } != true) {
+        if (form.remindersEnabled && form.reminderIntervalDays.toIntOrNull()?.let { it > 0 } != true) {
             return "Интервал напоминаний должен быть больше нуля."
         }
         form.criteria.forEachIndexed { index, criterion ->

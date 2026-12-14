@@ -3,4 +3,9 @@
     <string name="widget_description">Тренировка на сегодня, прогресс и серия недель</string>
     <string name="shortcut_start_workout">Начать тренировку</string>
     <string name="shortcut_start_workout_long">Начать тренировку в GigaGym</string>
+    <string name="widget_placeholder_status">План на сегодня</string>
+    <string name="widget_placeholder_title">Тренировка</string>
+    <string name="widget_placeholder_progress">0 / 24</string>
+    <string name="widget_placeholder_streak">Серия: 0 нед.</string>
+    <string name="widget_placeholder_button">Начать тренировку</string>
 </resources>

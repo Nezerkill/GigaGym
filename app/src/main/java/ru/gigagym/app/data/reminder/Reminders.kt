@@ -16,6 +16,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -119,29 +121,37 @@ class GoalReminderScheduler(
     private val alarmManager: AlarmManager
         get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     private val delivered = context.getSharedPreferences(PREFS_GOAL_REMINDERS, Context.MODE_PRIVATE)
+    private val trackingLock = Any()
 
     fun schedule(goal: GoalEntity) {
-        delivered.edit().remove(deliveredKey(goal.id)).apply()
+        delivered.edit { remove(deliveredKey(goal.id)) }
         scheduleStoredGoal(goal)
     }
 
     fun cancel(goalId: Long) {
         alarmManager.cancel(alarmIntent(goalId))
         NotificationManagerCompat.from(context).cancel(notificationTag(goalId), NOTIFICATION_GOAL_REVIEW)
-        delivered.edit().remove(deliveredKey(goalId)).apply()
+        delivered.edit { remove(deliveredKey(goalId)) }
         forgetGoalId(goalId)
     }
 
-    /** Rebuilds alarms after boot/import; preserves the local post-delivery cursor. */
-    suspend fun rescheduleAll() {
+    /** Rebuilds alarms after boot/import/reset; clears stale post-delivery cursors when [clearDelivered] is true. */
+    suspend fun rescheduleAll(clearDelivered: Boolean = false) {
         val goals = repository.goalsOnce()
         val existingIds = goals.mapTo(mutableSetOf()) { it.id }
         GoalReminderSchedule.staleGoalIds(trackedGoalIds(), existingIds).forEach(::cancel)
+        if (clearDelivered) {
+            synchronized(trackingLock) {
+                val keysToRemove = delivered.all.keys.filter { it.startsWith("delivered_") }
+                if (keysToRemove.isNotEmpty()) {
+                    delivered.edit { keysToRemove.forEach(::remove) }
+                }
+            }
+        }
         goals.forEach(::scheduleStoredGoal)
     }
 
     private fun scheduleStoredGoal(goal: GoalEntity) {
-        rememberGoalId(goal.id)
         val triggerEpochDay = GoalReminderSchedule.nextReminderEpochDay(
             enabled = goal.remindersEnabled,
             status = goal.status,
@@ -155,16 +165,14 @@ class GoalReminderScheduler(
         if (triggerEpochDay == null) {
             alarmManager.cancel(pendingIntent)
             NotificationManagerCompat.from(context).cancel(notificationTag(goal.id), NOTIFICATION_GOAL_REVIEW)
+            forgetGoalId(goal.id)
             return
         }
+        rememberGoalId(goal.id)
         val triggerMillis = GoalReminderSchedule.triggerDateTime(triggerEpochDay)
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             .coerceAtLeast(System.currentTimeMillis() + 1_000L)
-        if (!ExactAlarms.isGranted(context)) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
-        } else {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
-        }
+        scheduleAlarmSafe(alarmManager, AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent, context)
     }
 
     private fun alarmIntent(goalId: Long): PendingIntent = PendingIntent.getBroadcast(
@@ -172,32 +180,29 @@ class GoalReminderScheduler(
         0,
         Intent(context, GoalReminderReceiver::class.java)
             .setAction(ACTION_GOAL_REVIEW)
-            .setData(android.net.Uri.parse(GoalReminderSchedule.identityUri(goalId)))
+            .setData(GoalReminderSchedule.identityUri(goalId).toUri())
             .putExtra(EXTRA_GOAL_ID, goalId),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
     private fun deliveredKey(goalId: Long) = "delivered_$goalId"
 
-    private fun trackedGoalIds(): Set<Long> =
+    private fun trackedGoalIds(): Set<Long> = synchronized(trackingLock) {
         delivered.getStringSet(KEY_SCHEDULED_GOAL_IDS, emptySet()).orEmpty()
             .mapNotNull(String::toLongOrNull)
             .toSet()
-
-    private fun rememberGoalId(goalId: Long) {
-        val ids = trackedGoalIds().mapTo(mutableSetOf()) { it.toString() }
-        ids += goalId.toString()
-        delivered.edit()
-            .putStringSet(KEY_SCHEDULED_GOAL_IDS, ids)
-            .apply()
     }
 
-    private fun forgetGoalId(goalId: Long) {
-        val ids = trackedGoalIds().mapTo(mutableSetOf()) { it.toString() }
+    private fun rememberGoalId(goalId: Long) = synchronized(trackingLock) {
+        val ids = delivered.getStringSet(KEY_SCHEDULED_GOAL_IDS, emptySet()).orEmpty().toMutableSet()
+        ids += goalId.toString()
+        delivered.edit { putStringSet(KEY_SCHEDULED_GOAL_IDS, ids) }
+    }
+
+    private fun forgetGoalId(goalId: Long) = synchronized(trackingLock) {
+        val ids = delivered.getStringSet(KEY_SCHEDULED_GOAL_IDS, emptySet()).orEmpty().toMutableSet()
         ids -= goalId.toString()
-        delivered.edit()
-            .putStringSet(KEY_SCHEDULED_GOAL_IDS, ids)
-            .apply()
+        delivered.edit { putStringSet(KEY_SCHEDULED_GOAL_IDS, ids) }
     }
 
     private fun notificationTag(goalId: Long) = "goal_reminder_$goalId"
@@ -209,7 +214,7 @@ class GoalReminderScheduler(
             cancel(goalId)
             return
         }
-        delivered.edit().putLong(deliveredKey(goalId), LocalDate.now().toEpochDay()).apply()
+        delivered.edit { putLong(deliveredKey(goalId), LocalDate.now().toEpochDay()) }
         scheduleStoredGoal(goal)
         if (NotificationChannels.canPost(context)) {
             NotificationManagerCompat.from(context).notify(
@@ -286,8 +291,6 @@ class ReminderScheduler(
         val state = settings.state.value
         if (!state.remindersEnabled) return
         if (state.reminderDays.isEmpty()) return
-        val today = LocalDate.now().toEpochDay()
-        if (isReminderPauseActive(state.remindersPausedUntilEpochDay, today)) return
         scheduleNextTraining()
     }
 
@@ -295,11 +298,20 @@ class ReminderScheduler(
         val state = settings.state.value
         if (!state.remindersEnabled || state.reminderDays.isEmpty()) return
         val now = LocalDateTime.now()
+        val today = now.toLocalDate()
+        val startDate = if (isReminderPauseActive(state.remindersPausedUntilEpochDay, today.toEpochDay())) {
+            LocalDate.ofEpochDay(state.remindersPausedUntilEpochDay)
+        } else {
+            today
+        }
         var target: LocalDateTime? = null
         for (offset in 0..7) {
-            val date = now.toLocalDate().plusDays(offset.toLong())
+            val date = startDate.plusDays(offset.toLong())
             if (date.dayOfWeek.value !in state.reminderDays) continue
-            val candidate = date.atTime(state.reminderHour, state.reminderMinute)
+            val candidate = date.atTime(
+                state.reminderHour.coerceIn(0, 23),
+                state.reminderMinute.coerceIn(0, 59),
+            )
             if (candidate.isAfter(now)) {
                 target = candidate
                 break
@@ -307,12 +319,7 @@ class ReminderScheduler(
         }
         val whenToFire = target ?: return
         val millis = whenToFire.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val intent = trainingIntent()
-        if (!ExactAlarms.isGranted(context)) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
-        } else {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
-        }
+        scheduleAlarmSafe(alarmManager, AlarmManager.RTC_WAKEUP, millis, trainingIntent(), context)
     }
 
     fun cancelTraining() {
@@ -346,12 +353,13 @@ class ReminderScheduler(
     fun scheduleRest(seconds: Int, exerciseName: String) {
         if (seconds <= 0) return
         val trigger = SystemClock.elapsedRealtime() + seconds * 1000L
-        val intent = restIntent(exerciseName)
-        if (!ExactAlarms.isGranted(context)) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, intent)
-        } else {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, intent)
-        }
+        scheduleAlarmSafe(
+            alarmManager,
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            trigger,
+            restIntent(exerciseName),
+            context,
+        )
     }
 
     fun cancelRest() {
@@ -409,8 +417,12 @@ class ReminderReceiver : BroadcastReceiver() {
                             .build(),
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("ReminderReceiver", "Failed to show training reminder", failure)
             } finally {
-                app.container.reminders.scheduleNextTraining()
+                runCatching { app.container.reminders.reschedule() }
                 pending.finish()
             }
         }
@@ -440,7 +452,7 @@ class RestTimerReceiver : BroadcastReceiver() {
                             .setSmallIcon(R.drawable.ic_notification)
                             .setContentTitle("Отдых закончился")
                             .setContentText(text)
-                            .setContentIntent(openAppIntent(context))
+                            .setContentIntent(openWorkoutIntent(context))
                             // Выключенная вибрация гасит и звук канала: сигнал остаётся визуальным.
                             .setSilent(!alerts.vibrationEnabled)
                             .setAutoCancel(true)
@@ -490,7 +502,7 @@ class RestTimerController(
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Отдых")
                 .setContentText(text)
-                .setContentIntent(openAppIntent(context))
+                .setContentIntent(openWorkoutIntent(context))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
@@ -525,7 +537,7 @@ class WorkoutStatusNotifier(private val context: Context) {
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setContentIntent(openAppIntent(context))
+                .setContentIntent(openWorkoutIntent(context))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
@@ -558,6 +570,10 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 app.container.reminders.reschedule()
                 app.container.goalReminders.rescheduleAll()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("BootReceiver", "Failed to reschedule reminders", failure)
             } finally {
                 pending.finish()
             }
@@ -565,11 +581,43 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
+private fun scheduleAlarmSafe(
+    alarmManager: AlarmManager,
+    type: Int,
+    triggerAtMillis: Long,
+    pendingIntent: PendingIntent,
+    context: Context,
+) {
+    if (!ExactAlarms.isGranted(context)) {
+        alarmManager.setAndAllowWhileIdle(type, triggerAtMillis, pendingIntent)
+        return
+    }
+    try {
+        alarmManager.setExactAndAllowWhileIdle(type, triggerAtMillis, pendingIntent)
+    } catch (_: SecurityException) {
+        alarmManager.setAndAllowWhileIdle(type, triggerAtMillis, pendingIntent)
+    }
+}
+
 private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
     context,
     0,
     Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+    },
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+)
+
+private fun openWorkoutIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+    context,
+    1,
+    Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_WORKOUT, true)
     },
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
 )
@@ -579,7 +627,7 @@ private fun openGoalIntent(context: Context, goalId: Long): PendingIntent = Pend
     0,
     Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        data = android.net.Uri.parse(GoalReminderSchedule.identityUri(goalId))
+        data = GoalReminderSchedule.identityUri(goalId).toUri()
         putExtra(MainActivity.EXTRA_OPEN_GOAL_ID, goalId)
     },
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -587,4 +635,4 @@ private fun openGoalIntent(context: Context, goalId: Long): PendingIntent = Pend
 
 private const val NOTIFICATION_TRAINING = 2001
 private const val NOTIFICATION_REST = 2002
-private const val NOTIFICATION_GOAL_REVIEW = 2003
+private const val NOTIFICATION_GOAL_REVIEW = 2100

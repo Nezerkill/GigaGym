@@ -38,7 +38,9 @@ class UpdateManager(
 
     private val lock = Any()
     private var job: Job? = null
+    private var cancellingJob: Job? = null
     private var downloadFile: File? = null
+    @Volatile
     private var knownRelease: ReleaseInfo? = null
 
     private val _state: MutableStateFlow<UpdateState>
@@ -84,6 +86,7 @@ class UpdateManager(
             val currentJob = job ?: return
             if (!currentJob.isActive) return
             activeJob = currentJob
+            cancellingJob = currentJob
             job = null
             downloadFile?.delete()
             downloadFile = null
@@ -202,13 +205,11 @@ class UpdateManager(
                 }
             }
         } catch (error: CancellationException) {
-            // Отмена на уровне scope (выход из приложения) тоже не должна
-            // оставлять недокачанный файл до следующей проверки.
+            // Отмена на уровне scope (выход из приложения) или cancelDownload()
+            // не должна оставлять недокачанный файл на диске.
             synchronized(lock) {
-                if (downloadFile === destination) {
-                    destination.delete()
-                    downloadFile = null
-                }
+                destination.delete()
+                if (downloadFile === destination) downloadFile = null
             }
             throw error
         } catch (error: Exception) {
@@ -230,12 +231,15 @@ class UpdateManager(
     private fun startOperation(block: suspend () -> Unit) {
         synchronized(lock) {
             if (job?.isActive == true) return
+            val previous = cancellingJob
+            cancellingJob = null
             // LAZY: поле [job] должно быть заполнено до первого шага операции,
             // иначе updateIfActive не увидит текущую операцию на unconfined
             // диспетчере и потеряет первые обновления состояния.
             val newJob = scope.launch(start = CoroutineStart.LAZY) {
                 val active = currentCoroutineContext()[Job]
                 try {
+                    previous?.join()
                     block()
                 } finally {
                     synchronized(lock) {

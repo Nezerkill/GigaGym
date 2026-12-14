@@ -6,7 +6,7 @@
         "type": "local",
         "command": [
           "bash",
-          "/home/nezerkill/Documents/GigaGym/scripts/browser-mcp.sh"
+          "./scripts/browser-mcp.sh"
         ]
       },
       "figma": {

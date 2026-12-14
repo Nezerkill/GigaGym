@@ -27,12 +27,18 @@ class ExerciseSeedTest {
     }
 
     @Test
-    fun `каталог содержит сто уникальных упражнений`() {
+    fun `каталог содержит 350+ уникальных упражнений и покрывает программы`() {
         val names = ExerciseSeed.all.map { it.name }
+        val nameSet = names.toSet()
 
-        assertTrue("в каталоге ${names.size} упражнений", names.size >= 100)
-        assertTrue("дубли имён: ${names.size - names.toSet().size}", names.size == names.toSet().size)
+        assertTrue("в каталоге ${names.size} упражнений", names.size >= 350)
+        assertTrue("дубли имён: ${names.size - nameSet.size}", names.size == nameSet.size)
         assertTrue(ExerciseSeed.all.all { it.repMax >= it.repMin && it.repMin > 0 })
         assertTrue(ExerciseSeed.all.all { it.instructions.isNotBlank() })
+        ProgramSeed.all.forEach { program ->
+            program.days.flatMap { it.items }.forEach { item ->
+                assertTrue("отсутствует ${item.exerciseName}", item.exerciseName in nameSet)
+            }
+        }
     }
 }

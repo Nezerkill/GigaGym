@@ -45,7 +45,15 @@ class AppContainer(context: Context) {
     val photos = PhotoStore(context)
     val reminders = ReminderScheduler(context, settings)
     val goalReminders = GoalReminderScheduler(context, repository)
-    val backup = BackupManager(database, photos) { goalReminders.rescheduleAll() }
+    val backup = BackupManager(
+        db = database,
+        photos = photos,
+        onImported = {
+            goalReminders.rescheduleAll(clearDelivered = true)
+            ru.gigagym.app.ui.widget.WidgetUpdater.request(context)
+        },
+        catalogLock = repository.seedMutex,
+    )
     val health = HealthConnectExporter(context, repository)
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -73,8 +81,12 @@ class AppContainer(context: Context) {
         scope.launch { updates.checkInBackground() }
         scope.launch {
             repository.ensureCatalogSeeded()
-            if (settings.current.programStartEpochDay == 0L) {
-                settings.update { it.copy(programStartEpochDay = java.time.LocalDate.now().toEpochDay()) }
+            settings.update { current ->
+                if (current.programStartEpochDay == 0L) {
+                    current.copy(programStartEpochDay = java.time.LocalDate.now().toEpochDay())
+                } else {
+                    current
+                }
             }
         }
     }
@@ -87,7 +99,9 @@ class GigaGymApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        // Каналы должны существовать до AppContainer: RestTimer.restore() может
+        // сразу восстановить ongoing-уведомление активного отдыха.
         NotificationChannels.ensure(this)
+        container = AppContainer(this)
     }
 }

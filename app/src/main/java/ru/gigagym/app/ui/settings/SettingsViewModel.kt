@@ -19,7 +19,10 @@ import ru.gigagym.app.data.health.HealthAvailability
 import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.model.ThemeMode
 import ru.gigagym.app.data.nutrition.GeminiKeyStore
+import ru.gigagym.app.data.reminder.GoalReminderScheduler
 import ru.gigagym.app.data.reminder.ReminderScheduler
+import ru.gigagym.app.data.reminder.RestTimer
+import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.data.settings.SettingsState
@@ -45,10 +48,15 @@ class SettingsViewModel(
     private val reminders: ReminderScheduler,
     private val backup: BackupManager,
     private val health: HealthConnectExporter,
-    private val context: Context,
+    context: Context,
     private val updates: UpdateController,
     private val geminiKeys: GeminiKeyStore,
+    private val goalReminders: GoalReminderScheduler? = null,
+    private val restTimer: RestTimer? = null,
+    private val workoutNotifier: WorkoutStatusNotifier? = null,
 ) : ViewModel() {
+
+    private val contentResolver = context.applicationContext.contentResolver
 
     private val _hasGeminiKey = MutableStateFlow(geminiKeys.hasKey)
     val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
@@ -114,6 +122,8 @@ class SettingsViewModel(
     // ------------------------------------------------------------ оформление
 
     fun setTheme(mode: ThemeMode) = settings.update { it.copy(themeMode = mode) }
+
+    fun setDynamicColor(value: Boolean) = settings.update { it.copy(dynamicColor = value) }
 
     fun setKeepScreenOn(value: Boolean) = settings.update { it.copy(keepScreenOn = value) }
 
@@ -267,6 +277,7 @@ class SettingsViewModel(
     fun csvFileName(): String = backup.defaultFileName("history") + ".csv"
 
     fun exportJson(uri: Uri) = viewModelScope.launch {
+        if (_busy.value) return@launch
         _busy.value = true
         runCatching {
             val text = backup.exportJson(settings.current)
@@ -280,6 +291,7 @@ class SettingsViewModel(
     }
 
     fun exportCsv(uri: Uri) = viewModelScope.launch {
+        if (_busy.value) return@launch
         _busy.value = true
         runCatching {
             val text = backup.exportCsv()
@@ -293,6 +305,7 @@ class SettingsViewModel(
     }
 
     fun importJson(uri: Uri) = viewModelScope.launch {
+        if (_busy.value) return@launch
         _busy.value = true
         runCatching {
             withContext(Dispatchers.IO) {
@@ -319,22 +332,28 @@ class SettingsViewModel(
 
     /**
      * Полный сброс: репозиторий одной транзакцией чистит дневник и заново
-     * засевает каталог с программой, затем удаляются осиротевшие фото.
+     * засевает каталог с программой, затем удаляются осиротевшие фото,
+     * останавливается активный отдых/уведомление и очищаются будильники целей.
      */
     fun resetAllData() = viewModelScope.launch {
+        if (_busy.value) return@launch
         _busy.value = true
         runCatching {
+            restTimer?.skip()
+            workoutNotifier?.hide()
             val result = withContext(Dispatchers.IO) {
                 repository.resetAllData().also { backup.clearSavedPhotos() }
             }
             settings.update {
                 it.copy(
                     programStartEpochDay = LocalDate.now().toEpochDay(),
+                    lastDeloadEpochDay = 0L,
                     deloadWeekStartEpochDay = 0L,
                     deloadSnoozeUntilEpochDay = 0L,
                 )
             }
             reminders.reschedule()
+            goalReminders?.rescheduleAll(clearDelivered = true)
             result
         }.onSuccess { result ->
             _messages.emit(
@@ -348,11 +367,11 @@ class SettingsViewModel(
     }
 
     private fun write(uri: Uri, text: String) {
-        context.contentResolver.openOutputStream(uri)?.use { output ->
+        contentResolver.openOutputStream(uri)?.use { output ->
             output.write(text.toByteArray(Charsets.UTF_8))
         } ?: error("Файл недоступен для записи")
     }
 
     private fun read(uri: Uri): String? =
-        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
 }

@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.gigagym.app.R
 import ru.gigagym.app.data.backup.BackupManager
+import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.seed.ProgramSeed
 import ru.gigagym.app.data.settings.AppSettings
@@ -61,6 +62,7 @@ fun OnboardingScreen(
     settings: AppSettings,
     repository: GymRepository,
     backup: BackupManager,
+    reminders: ReminderScheduler,
     onDone: (openSchedule: Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -94,6 +96,7 @@ fun OnboardingScreen(
                 if (result.success) {
                     result.settings?.let(settings::applyImported)
                     repository.ensureCatalogSeeded()
+                    reminders.reschedule()
                     settings.update { it.copy(onboardingDone = true) }
                     onDone(false)
                 } else {
@@ -278,7 +281,11 @@ fun OnboardingScreen(
 
             Spacer(Modifier.height(8.dp))
             TextButton(
-                onClick = { importBackup.launch(arrayOf("application/json", "text/plain")) },
+                onClick = {
+                    importBackup.launch(
+                        arrayOf("application/json", "text/plain", "application/octet-stream"),
+                    )
+                },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) {

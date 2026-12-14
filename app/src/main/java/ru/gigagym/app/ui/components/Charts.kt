@@ -99,13 +99,33 @@ fun LineChart(
         }
         return
     }
+    val finitePairs = remember(points, markers) {
+        points.mapIndexedNotNull { index, value ->
+            if (!value.isFinite()) return@mapIndexedNotNull null
+            val marked = markers.size == points.size && markers[index]
+            value to marked
+        }
+    }
+    if (finitePairs.size < 2) {
+        Box(modifier = modifier.fillMaxWidth().height(height)) {
+            Text(
+                "Нет числовых значений для графика",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp),
+            )
+        }
+        return
+    }
+    val finitePoints = finitePairs.map { it.first }
+    val finiteMarkers = finitePairs.map { it.second }
     val minValue = summary.min
     val maxValue = summary.max
     val lastValue = summary.last
     val range = max(0.5f, maxValue - minValue)
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val markerColor = MaterialTheme.colorScheme.error
-    val hasMarkers = markers.size == points.size && markers.any { it }
+    val hasMarkers = finiteMarkers.any { it }
     val description = remember(points, xLabels, chartDescription) {
         chartDescription?.takeIf { it.isNotBlank() } ?: describeChart(points, xLabels).orEmpty()
     }
@@ -116,7 +136,7 @@ fun LineChart(
             contentDescription = description
         },
     ) {
-        val stepX = size.width / (points.size - 1).toFloat()
+        val stepX = size.width / (finitePoints.size - 1).toFloat()
         fun y(value: Float): Float {
             val normalized = (value - minValue) / range
             return size.height - (normalized * (size.height * 0.82f) + size.height * 0.09f)
@@ -131,19 +151,19 @@ fun LineChart(
             )
         }
         val path = Path()
-        points.forEachIndexed { index, value ->
+        finitePoints.forEachIndexed { index, value ->
             val x = index * stepX
             val point = Offset(x, y(value))
             if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
         }
         drawPath(path = path, color = lineColor, style = Stroke(width = 4f))
-        points.forEachIndexed { index, value ->
+        finitePoints.forEachIndexed { index, value ->
             drawCircle(color = lineColor, radius = 5f, center = Offset(index * stepX, y(value)))
         }
         // Метки боли рисуются поверх линии, чтобы их было видно на любой точке.
-        if (markers.size == points.size) {
-            points.forEachIndexed { index, value ->
-                if (markers[index]) {
+        if (hasMarkers) {
+            finitePoints.forEachIndexed { index, value ->
+                if (finiteMarkers[index]) {
                     drawCircle(color = markerColor, radius = 7f, center = Offset(index * stepX, y(value)))
                 }
             }
@@ -229,17 +249,21 @@ fun BarChart(
             )
         }
     }
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        labels.forEachIndexed { index, label ->
-            if (index % 2 == 0 || labels.size <= 6) {
+    if (labels.isNotEmpty()) {
+        val step = if (labels.size <= 6) 1 else (labels.size + 4) / 5
+        val shown = labels.filterIndexed { index, _ -> index % step == 0 || index == labels.lastIndex }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+        ) {
+            shown.forEach { label ->
                 Text(
                     label,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    softWrap = false,
                 )
-            } else {
-                Box(Modifier.weight(1f))
             }
         }
     }

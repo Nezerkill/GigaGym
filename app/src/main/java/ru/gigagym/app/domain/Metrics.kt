@@ -175,7 +175,8 @@ object Metrics {
         val sets = mutableMapOf<MuscleGroup, Int>()
         history.forEach { (exerciseId, sessions) ->
             val group = groupOf(exerciseId) ?: return@forEach
-            sessions.filter { !it.date.isBefore(weekStart) }.forEach { session ->
+            val weekEnd = weekStart.plusDays(6)
+            sessions.filter { !it.date.isBefore(weekStart) && !it.date.isAfter(weekEnd) }.forEach { session ->
                 session.workingSets.filter { it.isRepSet() }.forEach { set ->
                     volume[group] = (volume[group] ?: 0.0) + set.weightKg * set.reps
                     sets[group] = (sets[group] ?: 0) + 1

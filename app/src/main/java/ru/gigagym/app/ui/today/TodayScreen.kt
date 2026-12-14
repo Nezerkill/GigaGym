@@ -71,7 +71,7 @@ import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
-import ru.gigagym.app.ui.util.finishWorkoutDialog
+import ru.gigagym.app.ui.util.FinishWorkoutDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
@@ -347,7 +347,11 @@ fun TodayScreen(
             } else {
                 item {
                     AppCard {
-                        Text("Сегодня отдых", style = MaterialTheme.typography.headlineSmall)
+                        val isToday = state.selectedDay == state.date.dayOfWeek.value
+                        Text(
+                            if (isToday) "Сегодня отдых" else "${Dates.weekday(state.selectedDay)}: отдых",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
                         Spacer(Modifier.height(6.dp))
                         val nearest = state.nearest
                         Text(
@@ -415,11 +419,18 @@ fun TodayScreen(
     }
 
     if (showFinish) {
-        finishWorkoutDialog(
+        FinishWorkoutDialog(
             onDismiss = { showFinish = false },
             onConfirm = { note, feeling ->
                 showFinish = false
-                viewModel.finishActive(note, feeling, onFinishedSession)
+                viewModel.finishActive(note, feeling) { id ->
+                    if (id == null) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Пустая тренировка удалена")
+                        }
+                    }
+                    onFinishedSession(id)
+                }
             },
         )
     }
@@ -618,12 +629,7 @@ private fun vibrateForRest(context: Context) {
         @Suppress("DEPRECATION")
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     } ?: return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vibrator.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
-    } else {
-        @Suppress("DEPRECATION")
-        vibrator.vibrate(400)
-    }
+    vibrator.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
 }
 
 /** Звуковой резерв, если вибрация выключена и уведомление не покажется. */

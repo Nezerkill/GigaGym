@@ -51,6 +51,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,6 +68,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.RirLevel
@@ -83,8 +87,8 @@ import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.RestProgress
 import ru.gigagym.app.ui.library.ExercisePickerSheet
-import ru.gigagym.app.ui.util.finishWorkoutDialog
-import ru.gigagym.app.ui.util.numberInputDialog
+import ru.gigagym.app.ui.util.FinishWorkoutDialog
+import ru.gigagym.app.ui.util.NumberInputDialog
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
@@ -123,7 +127,10 @@ fun WorkoutScreen(
     var editingSet by remember { mutableStateOf<WorkSetUi?>(null) }
     var editingNote by remember { mutableStateOf<WorkoutItemUi?>(null) }
     var askedExactAlarm by remember { mutableStateOf(false) }
-    val rest by viewModel.rest.collectAsStateWithLifecycle()
+    val isResting by remember(viewModel) {
+        viewModel.rest.map { it.isResting }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val sortedPlates = remember(plateWeightsKg) { plateWeightsKg.sortedDescending() }
     val exactAlarmLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -132,8 +139,8 @@ fun WorkoutScreen(
         }
     }
 
-    LaunchedEffect(rest.isResting) {
-        if (rest.isResting && !askedExactAlarm && !ExactAlarms.isGranted(context)) {
+    LaunchedEffect(isResting) {
+        if (isResting && !askedExactAlarm && !ExactAlarms.isGranted(context)) {
             askedExactAlarm = true
             val result = snackbar.showSnackbar(
                 message = "Точный будильник выключен: сигнал отдыха может опоздать",
@@ -160,16 +167,22 @@ fun WorkoutScreen(
             when (event) {
                 is WorkoutEvent.RestFinished -> {
                     if (viewModel.vibrationEnabled) vibrate(context)
-                    snackbar.showSnackbar("Отдых закончился — следующий подход")
+                    scope.launch {
+                        snackbar.showSnackbar("Отдых закончился — следующий подход")
+                    }
                 }
-                is WorkoutEvent.Failed -> snackbar.showSnackbar(event.message)
+                is WorkoutEvent.Failed -> scope.launch {
+                    snackbar.showSnackbar(event.message)
+                }
                 is WorkoutEvent.SetDeleted -> scope.launch {
                     val result = snackbar.showSnackbar("Подход удалён", actionLabel = "Отменить")
                     if (result == SnackbarResult.ActionPerformed) viewModel.restoreSet(event.set)
                 }
-                is WorkoutEvent.PersonalRecord -> snackbar.showSnackbar(
-                    "Новый рекорд: ${event.exercise} · ${event.weightKg.format()} кг × ${event.reps}",
-                )
+                is WorkoutEvent.PersonalRecord -> scope.launch {
+                    snackbar.showSnackbar(
+                        "Новый рекорд: ${event.exercise} · ${event.weightKg.format()} кг × ${event.reps}",
+                    )
+                }
                 WorkoutEvent.EmptyWorkout -> showEmptyFinish = true
                 WorkoutEvent.WorkoutDiscarded -> showDiscardedFinish = true
             }
@@ -213,6 +226,7 @@ fun WorkoutScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             // Отдых тикает отдельно и не должен пересобирать список подходов.
+            val rest by viewModel.rest.collectAsStateWithLifecycle()
             if (rest.isResting) {
                 RestBar(
                     remaining = rest.remaining,
@@ -295,7 +309,7 @@ fun WorkoutScreen(
                             onDeleteSet = viewModel::deleteSet,
                             onEditSet = { editingSet = it },
                             onEditNote = { editingNote = it },
-                            availablePlates = plateWeightsKg.sortedDescending(),
+                            availablePlates = sortedPlates,
                             onReplace = { pickerForReplace = item.sessionExerciseId },
                             onOpenDetail = { onOpenExercise(item.exercise.id) },
                             onRemove = { viewModel.removeExercise(item.sessionExerciseId) },
@@ -335,7 +349,7 @@ fun WorkoutScreen(
     }
 
     if (showFinish) {
-        finishWorkoutDialog(
+        FinishWorkoutDialog(
             onDismiss = { showFinish = false },
             onConfirm = { note, feeling ->
                 showFinish = false
@@ -442,9 +456,9 @@ fun WorkoutScreen(
         EditSetDialog(
             set = set,
             onDismiss = { editingSet = null },
-            onConfirm = { weight, reps, rir, note ->
+            onConfirm = { weight, reps, distance, rir, note ->
                 editingSet = null
-                viewModel.editSet(set.id, weight, reps, rir, note)
+                viewModel.editSet(set.id, weight, reps, rir, note, distance)
             },
         )
     }
@@ -481,14 +495,22 @@ fun WorkoutScreen(
 private fun EditSetDialog(
     set: WorkSetUi,
     onDismiss: () -> Unit,
-    onConfirm: (weightKg: Double, reps: Int, rir: RirLevel?, note: String) -> Unit,
+    onConfirm: (weightKg: Double, reps: Int, distanceMeters: Double?, rir: RirLevel?, note: String) -> Unit,
 ) {
-    var weight by remember { mutableStateOf(set.weightKg.format()) }
-    var reps by remember { mutableStateOf((set.durationSeconds ?: set.reps).toString()) }
-    var rir by remember { mutableStateOf(set.rir) }
-    var note by remember { mutableStateOf(set.note) }
+    var weight by remember(set.id) { mutableStateOf(set.weightKg.format()) }
+    var reps by remember(set.id) { mutableStateOf((set.durationSeconds ?: set.reps).toString()) }
+    var distance by remember(set.id) {
+        mutableStateOf(set.distanceMeters?.format().orEmpty())
+    }
+    var rir by remember(set.id) { mutableStateOf(set.rir) }
+    var note by remember(set.id) { mutableStateOf(set.note) }
     val weightValue = weight.replace(',', '.').toDoubleOrNull()
     val repsValue = reps.toIntOrNull()
+    val distanceValue = if (set.distanceMeters != null) {
+        distance.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    } else {
+        null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -505,8 +527,19 @@ private fun EditSetDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (set.distanceMeters == null) {
-                    Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(8.dp))
+                if (set.distanceMeters != null) {
+                    OutlinedTextField(
+                        value = distance,
+                        onValueChange = { value ->
+                            distance = value.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
+                        },
+                        label = { Text("Дистанция, м") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
                     OutlinedTextField(
                         value = reps,
                         onValueChange = { value -> reps = value.filter(Char::isDigit).take(4) },
@@ -538,9 +571,10 @@ private fun EditSetDialog(
             }
         },
         confirmButton = {
+            val quantityOk = if (set.distanceMeters != null) distanceValue != null else repsValue != null
             TextButton(
-                onClick = { onConfirm(weightValue ?: 0.0, repsValue ?: 0, rir, note) },
-                enabled = weightValue != null && repsValue != null,
+                onClick = { onConfirm(weightValue ?: 0.0, repsValue ?: 0, distanceValue, rir, note) },
+                enabled = weightValue != null && quantityOk,
             ) { Text("Сохранить") }
         },
         dismissButton = {
@@ -710,18 +744,19 @@ private fun WorkoutExerciseCard(
         ?: item.suggestion.lastWeightKg
         ?: item.startWeightKg
         ?: 0.0
-    var weight by rememberSaveable(item.sessionExerciseId, item.sets.size) { mutableStateOf(defaultWeight) }
-    var reps by rememberSaveable(item.sessionExerciseId, item.sets.size) {
-        mutableStateOf(
+    val workingCount = item.workingSets.size
+    var weight by rememberSaveable(item.sessionExerciseId, workingCount) { mutableDoubleStateOf(defaultWeight) }
+    var reps by rememberSaveable(item.sessionExerciseId, workingCount) {
+        mutableIntStateOf(
             item.workingSets.lastOrNull()?.let {
                 it.distanceMeters?.toInt() ?: it.durationSeconds ?: it.reps
             } ?: item.suggestion.lastReps ?: item.repMin,
         )
     }
-    var useMeters by rememberSaveable(item.sessionExerciseId, item.sets.size) {
+    var useMeters by rememberSaveable(item.sessionExerciseId, workingCount) {
         mutableStateOf(item.workingSets.lastOrNull()?.distanceMeters != null)
     }
-    var rir by rememberSaveable(item.sessionExerciseId, item.sets.size) { mutableStateOf<RirLevel?>(null) }
+    var rir by rememberSaveable(item.sessionExerciseId, workingCount) { mutableStateOf<RirLevel?>(null) }
     var editWeight by remember { mutableStateOf(false) }
     var editReps by remember { mutableStateOf(false) }
     var showPlates by remember { mutableStateOf(false) }
@@ -1042,7 +1077,7 @@ private fun WorkoutExerciseCard(
     }
 
     if (editWeight) {
-        numberInputDialog(
+        NumberInputDialog(
             title = "Вес, кг",
             initial = weight,
             unit = "кг",
@@ -1054,7 +1089,7 @@ private fun WorkoutExerciseCard(
         )
     }
     if (editReps) {
-        numberInputDialog(
+        NumberInputDialog(
             title = if (distanceMode) "Расстояние, метры" else if (timed) "Время, секунды" else "Повторы",
             initial = reps.toDouble(),
             unit = if (distanceMode) "м" else if (timed) "с" else "повт.",
@@ -1235,12 +1270,7 @@ private fun vibrate(context: Context) {
         @Suppress("DEPRECATION")
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     } ?: return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vibrator.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
-    } else {
-        @Suppress("DEPRECATION")
-        vibrator.vibrate(500)
-    }
+    vibrator.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
 }
 
 /** Короткая общая разминка в начале тренировки, вместо разминки на каждое упражнение. */

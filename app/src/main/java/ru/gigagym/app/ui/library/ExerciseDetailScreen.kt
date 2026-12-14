@@ -47,13 +47,15 @@ import ru.gigagym.app.data.media.techniquePhoto
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
+import ru.gigagym.app.ui.components.EmptyState
 import ru.gigagym.app.ui.components.ExercisePhoto
 import ru.gigagym.app.ui.components.LineChart
+import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.util.ConfirmDialog
-import ru.gigagym.app.ui.util.photoSourceDialog
+import ru.gigagym.app.ui.util.PhotoSourceDialog
 import ru.gigagym.app.util.Dates
 import java.io.File
 import java.time.LocalDate
@@ -108,8 +110,19 @@ fun ExerciseDetailScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
+        if (state.loading) {
+            LoadingScreen(Modifier.padding(padding))
+            return@Scaffold
+        }
         if (exercise == null) {
-            Box(Modifier.padding(padding))
+            Box(Modifier.padding(padding)) {
+                EmptyState(
+                    title = "Упражнение не найдено",
+                    text = "Возможно, оно было удалено.",
+                    actionText = "Назад",
+                    onAction = onBack,
+                )
+            }
             return@Scaffold
         }
         val usesMachine = exercise.equipment == Equipment.MACHINE || exercise.equipment == Equipment.CABLE
@@ -249,9 +262,9 @@ fun ExerciseDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        state.painWarning?.let {
+                        state.painWarning?.let { zone ->
                             Text(
-                                "Зона отмечена 2 тренировки подряд — снизь вес на шаг или замени упражнение",
+                                "${zone.label}: отмечено 2 тренировки подряд — снизь вес на шаг или замени упражнение",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -297,7 +310,7 @@ fun ExerciseDetailScreen(
     }
 
     photoDialogFor?.let { target ->
-        photoSourceDialog(
+        PhotoSourceDialog(
             onDismiss = { photoDialogFor = null },
             onGallery = {
                 currentPhotoTarget = target
@@ -308,7 +321,12 @@ fun ExerciseDetailScreen(
                 pendingCameraTarget = target
                 val file = cameraFileFor(context)
                 cameraFile = file
-                camera.launch(cameraUri(context, file))
+                runCatching { camera.launch(cameraUri(context, file)) }
+                    .onFailure {
+                        file.delete()
+                        cameraFile = null
+                        pendingCameraTarget = null
+                    }
             },
             // Встроенное фото удалять нечего: «Удалить» показываем только для своего.
             onDelete = when (target) {

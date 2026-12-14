@@ -157,6 +157,7 @@ private data class Core(
     val sessions: List<SessionWithData>,
     val templates: List<TemplateWithExercises>,
     val delta: Double?,
+    val plateWeightsKg: Set<Double>,
 )
 
 class WorkoutViewModel(
@@ -185,7 +186,14 @@ class WorkoutViewModel(
         val today = LocalDate.now()
         val deloadActive = settingsState.deloadWeekStartEpochDay == Schedule.weekStart(today).toEpochDay() &&
             settingsState.deloadEnabled
-        Core(session, exercises, sessions, templates, if (deloadActive) 0.75 else null)
+        Core(
+            session = session,
+            exercises = exercises,
+            sessions = sessions,
+            templates = templates,
+            delta = if (deloadActive) 0.75 else null,
+            plateWeightsKg = settingsState.plateWeightsKg,
+        )
     }
 
     /**
@@ -237,14 +245,19 @@ class WorkoutViewModel(
         viewModelScope.launch {
             restTimer.finished.collect { _events.tryEmit(WorkoutEvent.RestFinished) }
         }
-        // Постоянное уведомление активной тренировки: заголовок и прогресс
-        // подходов обновляются вместе с состоянием экрана.
+        // Постоянное уведомление активной тренировки: слушаем лёгкий поток
+        // активной сессии, чтобы не держать тяжёлый state вечно активным и не
+        // гасить уведомление на начальном loading-состоянии.
         viewModelScope.launch {
-            state.collect { current ->
-                if (current.hasSession) {
+            repository.activeSession.collect { session ->
+                if (session != null) {
+                    val planned = session.sessionExercises
+                        .filterNot { it.isSkipped }
+                        .sumOf { it.plannedSets }
+                    val done = session.workingSets.size
                     workoutNotifier.show(
-                        title = current.title.ifBlank { "Тренировка" },
-                        text = "Подходов: ${current.totalWorkingSets} из ${current.plannedSets}",
+                        title = session.session.title.ifBlank { "Тренировка" },
+                        text = "Подходов: $done из $planned",
                     )
                 } else {
                     workoutNotifier.hide()
@@ -253,13 +266,13 @@ class WorkoutViewModel(
         }
         tickJob = viewModelScope.launch {
             while (true) {
-                delay(1_000)
                 val startedAt = state.value.startedAt
                 elapsed.value = if (startedAt > 0) {
                     ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
                 } else {
                     0L
                 }
+                delay(1_000)
             }
         }
     }
@@ -302,10 +315,14 @@ class WorkoutViewModel(
                 distanceMeters = distanceMeters,
             )
             if (!isWarmup && remainingAfter > 0) restTimer.start(item.restSeconds, item.exercise.name)
-            // Живой рекорд: сравниваем оценку 1RM нового подхода с лучшим за всю историю.
+            // Живой рекорд: сравниваем оценку 1RM нового подхода с лучшим за всю историю
+            // и уже записанными рабочими подходами этой тренировки.
             if (!isWarmup && reps > 0 && durationSeconds == null && distanceMeters == null) {
                 val newE1rm = Metrics.epley1Rm(weightKg, reps)
-                val best = item.bestE1rmKg
+                val sessionBest = item.workingSets
+                    .filter { it.reps > 0 && it.durationSeconds == null && it.distanceMeters == null }
+                    .maxOfOrNull { Metrics.epley1Rm(it.weightKg, it.reps) }
+                val best = listOfNotNull(item.bestE1rmKg, sessionBest).maxOrNull()
                 if (best != null && newE1rm > best + 0.05) {
                     _events.tryEmit(WorkoutEvent.PersonalRecord(item.exercise.name, weightKg, reps))
                 }
@@ -374,9 +391,16 @@ class WorkoutViewModel(
         viewModelScope.launch { repository.updateSessionExerciseNote(item.sessionExerciseId, note) }
     }
 
-    fun editSet(setId: Long, weightKg: Double, reps: Int, rir: RirLevel?, note: String) {
+    fun editSet(
+        setId: Long,
+        weightKg: Double,
+        reps: Int,
+        rir: RirLevel?,
+        note: String,
+        distanceMeters: Double? = null,
+    ) {
         viewModelScope.launch {
-            repository.updateSet(setId, weightKg, reps, rir, note)
+            repository.updateSet(setId, weightKg, reps, rir, note, distanceMeters)
         }
     }
 
@@ -467,7 +491,9 @@ class WorkoutViewModel(
                 if (settings.current.healthAutoExport) {
                     // Экран закроется сразу после onFinished: экспорт не должен
                     // отменяться вместе с viewModelScope.
-                    (appScope ?: CoroutineScope(Dispatchers.IO)).launch { health.exportIfGranted() }
+                    (appScope ?: CoroutineScope(Dispatchers.IO)).launch {
+                        runCatching { health.exportIfGranted() }
+                    }
                 }
                 onFinished(sessionId)
             } else {
@@ -544,12 +570,16 @@ class WorkoutViewModel(
                             (it.sessionExerciseId == null && it.exerciseId == exercise.id)
                         )
                 }
-                .sortedWith(compareBy({ it.isWarmup }, { it.setNumber }, { it.id }))
+                .sortedWith(
+                    compareByDescending<SetLogEntity> { it.isWarmup }
+                        .thenBy { it.setNumber }
+                        .thenBy { it.id },
+                )
                 .map {
                     WorkSetUi.fromEntity(it, timed = exercise.isTimed)
                 }
             val historyForExercise = history[exercise.id].orEmpty()
-            val minPlate = settings.current.plateWeightsKg.minOrNull() ?: 0.0
+            val minPlate = c.plateWeightsKg.minOrNull() ?: 0.0
             val barKg = if (exercise.equipment == Equipment.BARBELL) {
                 exercise.barWeightKg ?: 20.0
             } else {

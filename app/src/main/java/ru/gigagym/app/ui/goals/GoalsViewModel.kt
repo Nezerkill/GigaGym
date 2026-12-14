@@ -2,11 +2,13 @@ package ru.gigagym.app.ui.goals
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.ExerciseEntity
@@ -108,7 +110,9 @@ class GoalsViewModel(
                     .getOrDefault(GoalAggregation.AVERAGE),
             )
             if (
-                relation.goal.status == "ACTIVE" && relation.criteria.isNotEmpty() &&
+                relation.goal.status == "ACTIVE" &&
+                relation.goal.achievedAtEpochDay == null &&
+                relation.criteria.isNotEmpty() &&
                 criterionProgress.size == relation.criteria.size && criterionProgress.all { it == 100 }
             ) {
                 viewModelScope.launch {
@@ -124,7 +128,7 @@ class GoalsViewModel(
                 nearestDeadlineEpochDay = GoalFormLogic.nearestDeadline(listOf(relation.goal), today),
             )
         }
-    }
+    }.flowOn(Dispatchers.Default)
     val state: StateFlow<GoalsUiState> = combine(goalItems, archived) { items, showArchived ->
         val today = LocalDate.now().toEpochDay()
         GoalsUiState(
@@ -217,7 +221,9 @@ class GoalDetailViewModel(
                     .getOrDefault(GoalAggregation.AVERAGE),
             )
             if (
-                value.goal.status == "ACTIVE" && criteria.isNotEmpty() &&
+                value.goal.status == "ACTIVE" &&
+                value.goal.achievedAtEpochDay == null &&
+                criteria.isNotEmpty() &&
                 criteria.size == value.criteria.size && criteria.all { it.progress.percent == 100 }
             ) {
                 viewModelScope.launch {
@@ -228,7 +234,9 @@ class GoalDetailViewModel(
             }
             GoalDetailUiState(loading = false, goal = value.goal, progress = goalProgress, criteria = criteria)
         } ?: GoalDetailUiState(loading = false, missingGoal = true)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GoalDetailUiState())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GoalDetailUiState())
 
     fun recordTest(
         criterionId: Long,
@@ -266,10 +274,11 @@ class GoalDetailViewModel(
         }
     }
 
-    fun delete() {
+    fun delete(onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteGoal(goalId)
             goalReminders.cancel(goalId)
+            onDeleted()
         }
     }
 }
@@ -356,6 +365,7 @@ class GoalEditorViewModel(
     }
 
     fun save() {
+        if (_state.value.saving) return
         if (_state.value.missingGoal || (goalId > 0L && originalGoal == null)) {
             val message = "Цель не найдена. Вернитесь к списку целей и выберите существующую цель."
             _state.value = _state.value.copy(
