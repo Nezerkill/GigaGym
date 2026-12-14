@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
+import ru.gigagym.app.data.db.entity.TrainingProgramEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.model.Equipment
@@ -33,6 +34,8 @@ data class ScheduleItemUi(
 @Immutable
 data class ScheduleUiState(
     val loading: Boolean = true,
+    val programs: List<TrainingProgramEntity> = emptyList(),
+    val activeProgram: TrainingProgramEntity? = null,
     val selectedDay: Int = LocalDate.now().dayOfWeek.value,
     /** Семь ячеек, индекс 0 — понедельник. null — на день нет тренировки. */
     val dayPlans: List<TemplateWithExercises?> = List(7) { null },
@@ -58,15 +61,18 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
     private val selectedDay = MutableStateFlow(LocalDate.now().dayOfWeek.value)
 
     val state: StateFlow<ScheduleUiState> = combine(
+        repository.programs,
         repository.templates,
         repository.exercises,
         selectedDay,
-    ) { templates, exercises, day ->
+    ) { programs, templates, exercises, day ->
         val dayPlans = (1..7).map { d -> templates.firstOrNull { it.template.dayOfWeek == d } }
         val template = dayPlans[day - 1]
         val exerciseById = exercises.associateBy { it.id }
         ScheduleUiState(
             loading = false,
+            programs = programs,
+            activeProgram = programs.firstOrNull { it.isActive } ?: programs.firstOrNull(),
             selectedDay = day,
             dayPlans = dayPlans,
             unassignedTemplates = templates.filter { it.template.dayOfWeek == null },
@@ -78,6 +84,25 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleUiState())
+
+    fun switchProgram(programId: Long) {
+        viewModelScope.launch { repository.switchProgram(programId) }
+    }
+
+    fun createProgram(name: String, copyCurrent: Boolean) {
+        viewModelScope.launch {
+            val sourceId = if (copyCurrent) state.value.activeProgram?.id else null
+            repository.createProgram(name = name, switchTo = true, copyFromProgramId = sourceId)
+        }
+    }
+
+    fun renameProgram(programId: Long, name: String) {
+        viewModelScope.launch { repository.renameProgram(programId, name) }
+    }
+
+    fun deleteProgram(programId: Long) {
+        viewModelScope.launch { repository.deleteProgram(programId) }
+    }
 
     fun selectDay(day: Int) {
         selectedDay.value = day.coerceIn(1, 7)

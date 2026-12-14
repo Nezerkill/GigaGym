@@ -436,11 +436,7 @@ private fun criterionTitle(criterion: GoalCriterionEntity, exercises: List<Exerc
     }
     "EXERCISE_E1RM" -> "${exercises.firstOrNull { it.id == criterion.exerciseId }?.name ?: "Упражнение"} · E1RM"
     "BODY_WEIGHT" -> "Вес тела"
-    "BODY_MEASUREMENT" -> when (criterion.metricKey) {
-        "CHEST" -> "Обхват груди"
-        "WAIST" -> "Обхват талии"
-        else -> "Обхват руки"
-    }
+    "BODY_MEASUREMENT" -> "Обхват: ${ru.gigagym.app.data.model.BodyMeasurementType.labelOf(criterion.metricKey).lowercase()}"
     "CARDIO" -> when (criterion.metricKey) {
         "distance" -> "Кардио · дистанция"
         "duration" -> "Кардио · длительность"

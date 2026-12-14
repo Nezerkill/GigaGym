@@ -159,4 +159,45 @@ object MigrationSql {
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS `index_nutrition_entries_epochDay` ON `nutrition_entries` (`epochDay`)",
     )
+
+    val V7_TO_V8: List<String> = listOf(
+        "ALTER TABLE `workout_templates` ADD COLUMN `programId` INTEGER NOT NULL DEFAULT 1",
+        "CREATE INDEX IF NOT EXISTS `index_workout_templates_programId` ON `workout_templates` (`programId`)",
+        """
+        CREATE TABLE IF NOT EXISTS `training_programs` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `name` TEXT NOT NULL,
+            `isActive` INTEGER NOT NULL DEFAULT 0,
+            `createdAt` INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+        "INSERT OR IGNORE INTO `training_programs` (`id`, `name`, `isActive`, `createdAt`) " +
+            "VALUES (1, 'Основная программа', 1, 0)",
+        """
+        CREATE TABLE IF NOT EXISTS `food_products` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `barcode` TEXT NOT NULL,
+            `name` TEXT NOT NULL,
+            `brand` TEXT NOT NULL DEFAULT '',
+            `kcalPer100g` INTEGER NOT NULL,
+            `proteinPer100g` REAL NOT NULL,
+            `fatPer100g` REAL NOT NULL,
+            `carbsPer100g` REAL NOT NULL,
+            `defaultGrams` REAL NOT NULL DEFAULT 100.0,
+            `updatedAt` INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+        "CREATE UNIQUE INDEX IF NOT EXISTS `index_food_products_barcode` ON `food_products` (`barcode`)",
+        """
+        CREATE TABLE IF NOT EXISTS `progress_photos` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `epochDay` INTEGER NOT NULL,
+            `photoPath` TEXT NOT NULL,
+            `pose` TEXT NOT NULL DEFAULT 'FRONT',
+            `note` TEXT NOT NULL DEFAULT '',
+            `createdAt` INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+        "CREATE INDEX IF NOT EXISTS `index_progress_photos_epochDay` ON `progress_photos` (`epochDay`)",
+    )
 }

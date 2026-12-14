@@ -1,5 +1,6 @@
 package ru.gigagym.app.ui.progress
 
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,13 +11,21 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
+import ru.gigagym.app.data.db.entity.NutritionEntryEntity
+import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
+import ru.gigagym.app.data.media.PhotoStore
+import ru.gigagym.app.data.model.BodyMeasurementType
+import ru.gigagym.app.data.model.ProgressPhotoPose
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
+import ru.gigagym.app.domain.DailyNutritionSummary
 import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.MuscleGroupVolume
+import ru.gigagym.app.domain.NutritionLogic
 import ru.gigagym.app.domain.TrainingLoad
 import ru.gigagym.app.domain.WeeklyVolume
 import ru.gigagym.app.util.Plurals
@@ -57,10 +66,21 @@ data class ProgressUiState(
     val muscleVolume: List<MuscleGroupVolume> = emptyList(),
     /** Острая/хроническая нагрузка и ACWR за 4 недели. */
     val trainingLoad: TrainingLoad? = null,
+    /** Питание по дням за последние 30 дней для графика КБЖУ. */
+    val nutritionHistory: List<DailyNutritionSummary> = emptyList(),
+    /** Фото прогресса тела (свежие сверху). */
+    val progressPhotos: List<ProgressPhotoEntity> = emptyList(),
+)
+
+private data class ProgressExtras(
+    val measurements: List<BodyMeasurementEntity>,
+    val nutrition: List<NutritionEntryEntity>,
+    val photos: List<ProgressPhotoEntity>,
 )
 
 class ProgressViewModel(
     private val repository: GymRepository,
+    private val photos: PhotoStore? = null,
 ) : ViewModel() {
 
     val state: StateFlow<ProgressUiState> = combine(
@@ -68,8 +88,15 @@ class ProgressViewModel(
         repository.exercises,
         repository.bodyWeights,
         repository.cardio,
-        repository.measurements,
-    ) { sessions, exercises, weights, cardio, measurements ->
+        combine(
+            repository.measurements,
+            repository.allNutrition,
+            repository.progressPhotos,
+        ) { measurements, nutrition, progressPhotos ->
+            ProgressExtras(measurements, nutrition, progressPhotos)
+        },
+    ) { sessions, exercises, weights, cardio, extras ->
+        val measurements = extras.measurements
         val today = LocalDate.now()
         val finished = sessions.filter { it.session.finishedAt != null }
         val timedExerciseIds = exercises.filter { it.isTimed }.map { it.id }.toSet()
@@ -116,6 +143,12 @@ class ProgressViewModel(
                 today = today,
             ),
             trainingLoad = Metrics.trainingLoad(results, today),
+            nutritionHistory = NutritionLogic.dailyHistory(
+                entries = extras.nutrition,
+                todayEpochDay = today.toEpochDay(),
+                days = 30,
+            ),
+            progressPhotos = extras.photos,
         )
     }
         // Рекорды и недельный объём пересчитываются по всей истории: с главного
@@ -195,8 +228,44 @@ class ProgressViewModel(
         viewModelScope.launch { repository.deleteCardio(id) }
     }
 
+    fun addProgressPhoto(
+        uri: Uri,
+        date: LocalDate,
+        pose: ProgressPhotoPose,
+        note: String,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val store = photos ?: run {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) { store.saveFromUri(uri) }
+            if (savedPath != null) {
+                repository.addProgressPhoto(
+                    epochDay = date.toEpochDay(),
+                    photoPath = savedPath,
+                    pose = pose.name,
+                    note = note,
+                )
+                onResult(true)
+            } else {
+                onResult(false)
+            }
+        }
+    }
+
+    fun deleteProgressPhoto(id: Long) {
+        viewModelScope.launch {
+            val removed = repository.deleteProgressPhoto(id)
+            if (removed != null) {
+                withContext(Dispatchers.IO) { photos?.delete(removed.photoPath) }
+            }
+        }
+    }
+
     private companion object {
-        val MEASUREMENT_TYPES = setOf("CHEST", "WAIST", "ARM")
+        val MEASUREMENT_TYPES = BodyMeasurementType.codes
     }
 }
 

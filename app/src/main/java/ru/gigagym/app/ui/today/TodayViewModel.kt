@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.model.Equipment
+import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
 import ru.gigagym.app.data.reminder.RestAlertPreferences
 import ru.gigagym.app.data.reminder.RestTimer
@@ -82,6 +83,8 @@ data class TodayUiState(
     val isTrainingDay: Boolean = false,
     /** Неархивный каталог для карты мышц. */
     val catalog: List<ExerciseEntity> = emptyList(),
+    /** Число рабочих подходов по группам мышц за последние 7 дней (тепловая карта). */
+    val muscleSetsLast7Days: Map<MuscleGroup, Int> = emptyMap(),
 ) {
     val totalPlannedSets: Int get() = exercises.sumOf { it.plannedSets }
     val totalDoneSets: Int get() = exercises.sumOf { it.doneSets }
@@ -360,6 +363,18 @@ class TodayViewModel(
             )
         }
 
+        val cutoffDate = now.minusDays(6)
+        val muscleSets7d = mutableMapOf<MuscleGroup, Int>()
+        history.forEach { (exerciseId, sessions) ->
+            val group = exerciseById[exerciseId]?.muscleGroup ?: return@forEach
+            val sets = sessions
+                .filter { !it.date.isBefore(cutoffDate) && !it.date.isAfter(now) }
+                .sumOf { session -> session.sets.count { !it.isWarmup } }
+            if (sets > 0) {
+                muscleSets7d[group] = (muscleSets7d[group] ?: 0) + sets
+            }
+        }
+
         return TodayUiState(
             loading = false,
             date = now,
@@ -374,6 +389,7 @@ class TodayViewModel(
             showDeloadBanner = deload.due && !snoozed && !deloadActiveThisWeek,
             isTrainingDay = template != null,
             catalog = base.exercises.filter { !it.isArchived }.sortedBy { it.name },
+            muscleSetsLast7Days = muscleSets7d,
         )
     }
 }

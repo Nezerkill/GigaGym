@@ -15,9 +15,14 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlin.math.roundToInt
 
 /** Одно блюдо или продукт из оценки Gemini. */
@@ -104,11 +109,11 @@ class GeminiNutritionClient(
         for ((index, model) in MODELS.withIndex()) {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
             val result = try {
-                parse(send(url, trimmedKey, body))
+                parse(sendWithRetry(url, trimmedKey, body))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                NutritionAnalysis.Failure(failure.message ?: "Нет связи с Gemini")
+                NutritionAnalysis.Failure(formatFailureMessage(failure))
             }
             if (result is NutritionAnalysis.Success) return result
             lastFailure = result as NutritionAnalysis.Failure
@@ -117,6 +122,22 @@ class GeminiNutritionClient(
             if (!modelGone || index == MODELS.lastIndex) break
         }
         return lastFailure ?: NutritionAnalysis.Failure("Модель Gemini недоступна")
+    }
+
+    /** Повторяет запрос один раз при обрыве keep-alive соединения (EOF / сброс сокета). */
+    private suspend fun sendWithRetry(url: String, apiKey: String, body: String): String {
+        var attempt = 0
+        while (true) {
+            try {
+                return send(url, apiKey, body)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val transient = isTransientStreamError(failure)
+                if (!transient || attempt >= 1) throw failure
+                attempt++
+            }
+        }
     }
 
     /** Разбирает ответ Gemini: текст с JSON-массивом лежит в candidates[0].content.parts[0]. */
@@ -168,9 +189,32 @@ class GeminiNutritionClient(
             ?.coerceAtLeast(0.0)
             ?: 0.0
 
-    private companion object {
+    internal companion object {
         /** Актуальные модели на декабрь 2026: сначала дешёвая, затем запасная. */
         val MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+
+        fun isTransientStreamError(failure: Throwable): Boolean {
+            if (failure is EOFException || failure is SSLException) return true
+            val msg = failure.message.orEmpty()
+            return failure is IOException && (
+                msg.contains("unexpected end of stream", ignoreCase = true) ||
+                    msg.contains("connection reset", ignoreCase = true) ||
+                    msg.contains("broken pipe", ignoreCase = true)
+                )
+        }
+
+        fun formatFailureMessage(failure: Throwable): String {
+            val raw = failure.message.orEmpty()
+            return when {
+                failure is UnknownHostException -> "Нет подключения к интернету"
+                failure is SocketTimeoutException -> "Gemini не ответил вовремя — попробуй ещё раз"
+                isTransientStreamError(failure) -> "Соединение с Gemini прервалось — попробуй ещё раз"
+                raw.startsWith("Gemini API:") -> raw
+                failure is IOException -> "Ошибка сети при обращении к Gemini — попробуй ещё раз"
+                raw.isNotBlank() -> raw
+                else -> "Нет связи с Gemini"
+            }
+        }
     }
 }
 
@@ -198,16 +242,25 @@ private fun readLimitedUtf8(stream: InputStream?, maxBytes: Int = MAX_RESPONSE_B
 
 private suspend fun httpPost(url: String, apiKey: String, body: String): String =
     withContext(Dispatchers.IO) {
+        val payload = body.toByteArray(Charsets.UTF_8)
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 30_000
+            readTimeout = 45_000
+            useCaches = false
             doOutput = true
-            setRequestProperty("Content-Type", "application/json")
+            setFixedLengthStreamingMode(payload.size)
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            // Отключаем keep-alive пул системного okhttp: при загрузке фото
+            // старое соединение часто обрывается с EOFException ("unexpected end of stream").
+            setRequestProperty("Connection", "close")
             setRequestProperty("x-goog-api-key", apiKey)
         }
         try {
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use {
+                it.write(payload)
+                it.flush()
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = readLimitedUtf8(stream)

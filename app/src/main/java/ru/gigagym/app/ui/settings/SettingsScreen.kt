@@ -92,6 +92,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     var editTime by remember { mutableStateOf(false) }
     var editKcal by remember { mutableStateOf(false) }
     var editProtein by remember { mutableStateOf(false) }
+    var editFat by remember { mutableStateOf(false) }
+    var editCarbs by remember { mutableStateOf(false) }
+    var editAutoBackupKeep by remember { mutableStateOf(false) }
     var editGeminiKey by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
     // 0 — нет диалога, 1 — первое подтверждение, 2 — окончательное.
@@ -140,6 +143,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     val importJson = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> pendingImport = uri }
+
+    val pickAutoBackupFolder = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> uri?.let(viewModel::setAutoBackupFolder) }
 
     val healthPermissions = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
@@ -422,6 +429,79 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
+                    Spacer(Modifier.height(14.dp))
+                    Text("Автобэкап в папку (офлайн)", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Периодически сохраняет JSON-копию в выбранную локальную папку " +
+                            "(можно выбрать папку, синхронизируемую через Syncthing/облако).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val folderSelected = state.autoBackupTreeUri.isNotBlank()
+                    SwitchRow(
+                        title = "Включить автобэкап",
+                        subtitle = if (folderSelected) {
+                            "Каждые ${state.autoBackupIntervalDays} дн. · хранить ${state.autoBackupKeepCount} копий"
+                        } else {
+                            "Сначала выбери папку"
+                        },
+                        checked = state.autoBackupEnabled && folderSelected,
+                        onCheckedChange = { checked ->
+                            if (checked && !folderSelected) {
+                                pickAutoBackupFolder.launch(null)
+                            } else {
+                                viewModel.setAutoBackupEnabled(checked)
+                            }
+                        },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.autoBackupIntervalDays == 1,
+                            onClick = { viewModel.setAutoBackupIntervalDays(1) },
+                            label = { Text("Раз в день") },
+                        )
+                        FilterChip(
+                            selected = state.autoBackupIntervalDays == 7,
+                            onClick = { viewModel.setAutoBackupIntervalDays(7) },
+                            label = { Text("Раз в неделю") },
+                        )
+                    }
+                    ValueRow(
+                        title = "Хранить копий",
+                        value = state.autoBackupKeepCount.toString(),
+                        onClick = { editAutoBackupKeep = true },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextAction(
+                            text = if (folderSelected) "Сменить папку" else "Выбрать папку",
+                            onClick = { pickAutoBackupFolder.launch(null) },
+                        )
+                        if (folderSelected) {
+                            TextAction(
+                                text = "Сделать сейчас",
+                                onClick = viewModel::runAutoBackupNow,
+                            )
+                        }
+                    }
+                    if (state.autoBackupLastEpochMillis > 0L) {
+                        val lastDate = java.time.Instant.ofEpochMilli(state.autoBackupLastEpochMillis)
+                            .atZone(java.time.ZoneId.systemDefault())
+                            .toLocalDate()
+                        Text(
+                            "Последний автобэкап: ${ru.gigagym.app.util.Dates.shortWithYear(lastDate)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (state.autoBackupLastError.isNotBlank()) {
+                        Text(
+                            state.autoBackupLastError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     QuietButton(
                         text = "Удалить все данные",
@@ -565,6 +645,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         onClick = { editProtein = true },
                     )
                     ValueRow(
+                        title = "Жиры, г",
+                        value = state.nutritionFatTarget.toString(),
+                        onClick = { editFat = true },
+                    )
+                    ValueRow(
+                        title = "Углеводы, г",
+                        value = state.nutritionCarbsTarget.toString(),
+                        onClick = { editCarbs = true },
+                    )
+                    ValueRow(
                         title = "Ключ Gemini API",
                         value = if (hasGeminiKey) "задан" else "не задан",
                         onClick = { editGeminiKey = true },
@@ -698,6 +788,45 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
             onConfirm = {
                 editProtein = false
                 viewModel.setNutritionProteinTarget(it.toInt())
+            },
+        )
+    }
+    if (editFat) {
+        NumberInputDialog(
+            title = "Цель по жирам",
+            initial = state.nutritionFatTarget.toDouble(),
+            unit = "грамм",
+            allowDecimal = false,
+            onDismiss = { editFat = false },
+            onConfirm = {
+                editFat = false
+                viewModel.setNutritionFatTarget(it.toInt())
+            },
+        )
+    }
+    if (editCarbs) {
+        NumberInputDialog(
+            title = "Цель по углеводам",
+            initial = state.nutritionCarbsTarget.toDouble(),
+            unit = "грамм",
+            allowDecimal = false,
+            onDismiss = { editCarbs = false },
+            onConfirm = {
+                editCarbs = false
+                viewModel.setNutritionCarbsTarget(it.toInt())
+            },
+        )
+    }
+    if (editAutoBackupKeep) {
+        NumberInputDialog(
+            title = "Хранить автобэкапов",
+            initial = state.autoBackupKeepCount.toDouble(),
+            unit = "копий",
+            allowDecimal = false,
+            onDismiss = { editAutoBackupKeep = false },
+            onConfirm = {
+                editAutoBackupKeep = false
+                viewModel.setAutoBackupKeepCount(it.toInt())
             },
         )
     }

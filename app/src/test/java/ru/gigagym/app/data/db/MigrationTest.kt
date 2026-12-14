@@ -232,7 +232,50 @@ class MigrationTest {
     }
 
     @Test
-    fun `сквозная миграция 1 в 7 сохраняет данные и совпадает со схемой`() {
+    fun `миграция 7 в 8 добавляет программы, кэш продуктов и фото прогресса`() {
+        createSchema(schema(7))
+        exec(
+            """
+            INSERT INTO workout_templates (id, name, dayOfWeek, sortOrder, isArchived)
+            VALUES (1, 'Ноги', 1, 0, 0)
+            """.trimIndent(),
+        )
+
+        MigrationSql.V7_TO_V8.forEach(::exec)
+
+        assertEquals("1", text("SELECT programId FROM workout_templates WHERE id = 1"))
+        assertEquals(1, count("training_programs"))
+        assertEquals("1", text("SELECT isActive FROM training_programs WHERE id = 1"))
+
+        exec(
+            """
+            INSERT INTO food_products (barcode, name, kcalPer100g, proteinPer100g, fatPer100g, carbsPer100g)
+            VALUES ('4607004891234', 'Творог', 121, 18.0, 5.0, 3.0)
+            """.trimIndent(),
+        )
+        assertEquals(1, count("food_products"))
+        val dupBarcode = runCatching {
+            exec(
+                """
+                INSERT INTO food_products (barcode, name, kcalPer100g, proteinPer100g, fatPer100g, carbsPer100g)
+                VALUES ('4607004891234', 'Дубль', 100, 10.0, 1.0, 1.0)
+                """.trimIndent(),
+            )
+        }
+        assertTrue("Повторный штрихкод должен нарушать уникальный индекс", dupBarcode.isFailure)
+
+        exec(
+            """
+            INSERT INTO progress_photos (epochDay, photoPath)
+            VALUES (20100, '/tmp/p1.jpg')
+            """.trimIndent(),
+        )
+        assertEquals("FRONT", text("SELECT pose FROM progress_photos WHERE epochDay = 20100"))
+        assertSchemaMatches(schema(8))
+    }
+
+    @Test
+    fun `сквозная миграция 1 в 8 сохраняет данные и совпадает со схемой`() {
         createSchema(schema(1))
         insertV1Data()
 
@@ -242,13 +285,17 @@ class MigrationTest {
         MigrationSql.V4_TO_V5.forEach(::exec)
         MigrationSql.V5_TO_V6.forEach(::exec)
         MigrationSql.V6_TO_V7.forEach(::exec)
+        MigrationSql.V7_TO_V8.forEach(::exec)
 
         assertEquals(2, count("exercises"))
         assertEquals(1, count("sessions"))
         assertEquals(6, count("set_logs"))
         assertEquals("DOUBLE", text("SELECT progression FROM exercises WHERE id = 1"))
         assertEquals(0, count("nutrition_entries"))
-        assertSchemaMatches(schema(7))
+        assertEquals(1, count("training_programs"))
+        assertEquals(0, count("food_products"))
+        assertEquals(0, count("progress_photos"))
+        assertSchemaMatches(schema(8))
     }
 
     private fun migrationV3ToV4(): List<String> = MigrationSql.V3_TO_V4

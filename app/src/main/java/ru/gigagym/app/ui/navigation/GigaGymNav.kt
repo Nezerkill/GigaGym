@@ -352,7 +352,7 @@ fun GigaGymNav(
             composable(Routes.PROGRESS) {
                 val viewModel: ProgressViewModel = viewModel(
                     factory = appViewModelFactory {
-                        ProgressViewModel(container.repository)
+                        ProgressViewModel(container.repository, container.photos)
                     },
                 )
                 ProgressScreen(
@@ -430,6 +430,7 @@ fun GigaGymNav(
                             goalReminders = container.goalReminders,
                             restTimer = container.restTimer,
                             workoutNotifier = container.workoutNotifier,
+                            autoBackup = container.autoBackup,
                         )
                     },
                 )

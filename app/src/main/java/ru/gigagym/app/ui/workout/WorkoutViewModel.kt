@@ -458,6 +458,10 @@ class WorkoutViewModel(
         viewModelScope.launch { repository.removeSessionExercise(sessionExerciseId) }
     }
 
+    fun moveExercise(sessionExerciseId: Long, delta: Int) {
+        viewModelScope.launch { repository.moveSessionExercise(sessionExerciseId, delta) }
+    }
+
     /** Пропуск упражнения в текущей тренировке. Записанные подходы не трогаем. */
     fun setSkipped(item: WorkoutItemUi, skipped: Boolean) {
         if (skipped && item.sets.isNotEmpty()) {

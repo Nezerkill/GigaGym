@@ -41,7 +41,8 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Виджет и приёмники создаются системой по имени класса из manifest.
+# Виджет, приёмники и WorkManager-воркеры создаются системой по имени класса.
 -keep class ru.gigagym.app.ui.widget.GigaGymWidgetProvider { *; }
 -keep class ru.gigagym.app.data.reminder.**Receiver { *; }
 -keep class ru.gigagym.app.ui.health.PermissionsRationaleActivity { *; }
+-keep class ru.gigagym.app.data.backup.AutoBackupWorker { *; }

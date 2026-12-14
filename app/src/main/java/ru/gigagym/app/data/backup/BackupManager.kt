@@ -14,20 +14,25 @@ import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
+import ru.gigagym.app.data.db.entity.FoodProductEntity
 import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalEntity
 import ru.gigagym.app.data.db.entity.GoalStatusHistoryEntity
 import ru.gigagym.app.data.db.entity.GoalTestEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.PainMarkEntity
+import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
 import ru.gigagym.app.data.db.entity.SessionEntity
 import ru.gigagym.app.data.db.entity.SessionExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
+import ru.gigagym.app.data.db.entity.TrainingProgramEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.media.PhotoStore
+import ru.gigagym.app.data.model.BodyMeasurementType
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.model.ProgressPhotoPose
 import ru.gigagym.app.data.model.Progression
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.settings.SettingsState
@@ -74,6 +79,40 @@ data class TemplateDto(
     val dayOfWeek: Int? = null,
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
+    val programId: Long = 1L,
+)
+
+@Serializable
+data class TrainingProgramDto(
+    val id: Long,
+    val name: String,
+    val isActive: Boolean = false,
+    val createdAt: Long = 0,
+)
+
+@Serializable
+data class FoodProductDto(
+    val id: Long,
+    val barcode: String,
+    val name: String,
+    val brand: String = "",
+    val kcalPer100g: Int = 0,
+    val proteinPer100g: Double = 0.0,
+    val fatPer100g: Double = 0.0,
+    val carbsPer100g: Double = 0.0,
+    val defaultGrams: Double = 100.0,
+    val updatedAt: Long = 0,
+)
+
+@Serializable
+data class ProgressPhotoDto(
+    val id: Long,
+    val epochDay: Long,
+    val photoPath: String = "",
+    val photoBase64: String? = null,
+    val pose: String = "FRONT",
+    val note: String = "",
+    val createdAt: Long = 0,
 )
 
 @Serializable
@@ -261,6 +300,12 @@ data class BackupPayload(
     val settings: SettingsState? = null,
     /** Дневник питания; пусто в старых бэкапах. */
     val nutrition: List<NutritionDto> = emptyList(),
+    /** Тренировочные программы (сплиты); пусто в старых бэкапах — создаётся программа по умолчанию. */
+    val programs: List<TrainingProgramDto> = emptyList(),
+    /** Локальный кэш штрихкодов продуктов. */
+    val foodProducts: List<FoodProductDto> = emptyList(),
+    /** Фото прогресса тела (с base64). */
+    val progressPhotos: List<ProgressPhotoDto> = emptyList(),
 )
 
 data class ImportResult(
@@ -299,6 +344,7 @@ class BackupManager(
 
     private data class ExportSnapshot(
         val exercises: List<ExerciseEntity>,
+        val programs: List<TrainingProgramEntity>,
         val templates: List<WorkoutTemplateEntity>,
         val items: List<TemplateExerciseEntity>,
         val sessions: List<SessionEntity>,
@@ -306,6 +352,8 @@ class BackupManager(
         val sets: List<SetLogEntity>,
         val bodyWeights: List<BodyWeightEntity>,
         val nutrition: List<NutritionEntryEntity>,
+        val foodProducts: List<FoodProductEntity>,
+        val progressPhotos: List<ProgressPhotoEntity>,
         val cardio: List<CardioLogEntity>,
         val painMarks: List<PainMarkEntity>,
         val goals: List<GoalEntity>,
@@ -321,6 +369,7 @@ class BackupManager(
         val snap = db.withTransaction {
             ExportSnapshot(
                 exercises = db.exerciseDao().allOnce(),
+                programs = db.trainingProgramDao().allOnce(),
                 templates = db.templateDao().allTemplatesOnce(),
                 items = db.templateDao().allItemsOnce(),
                 sessions = db.sessionDao().allOnce(),
@@ -328,6 +377,8 @@ class BackupManager(
                 sets = db.sessionDao().allSetsOnce(),
                 bodyWeights = db.metricsDao().weightsOnce(),
                 nutrition = db.nutritionDao().allOnce(),
+                foodProducts = db.foodProductDao().allOnce(),
+                progressPhotos = db.progressPhotoDao().allOnce(),
                 cardio = db.metricsDao().cardioOnce(),
                 painMarks = db.exerciseDao().painMarksOnce(),
                 goals = db.goalDao().goalsOnce(),
@@ -364,7 +415,35 @@ class BackupManager(
                 )
             },
             templates = snap.templates.map {
-                TemplateDto(it.id, it.name, it.dayOfWeek, it.sortOrder, it.isArchived)
+                TemplateDto(it.id, it.name, it.dayOfWeek, it.sortOrder, it.isArchived, it.programId)
+            },
+            programs = snap.programs.map {
+                TrainingProgramDto(it.id, it.name, it.isActive, it.createdAt)
+            },
+            foodProducts = snap.foodProducts.map {
+                FoodProductDto(
+                    id = it.id,
+                    barcode = it.barcode,
+                    name = it.name,
+                    brand = it.brand,
+                    kcalPer100g = it.kcalPer100g,
+                    proteinPer100g = it.proteinPer100g,
+                    fatPer100g = it.fatPer100g,
+                    carbsPer100g = it.carbsPer100g,
+                    defaultGrams = it.defaultGrams,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            progressPhotos = snap.progressPhotos.map {
+                ProgressPhotoDto(
+                    id = it.id,
+                    epochDay = it.epochDay,
+                    photoPath = it.photoPath,
+                    photoBase64 = encodePhoto(it.photoPath),
+                    pose = it.pose,
+                    note = it.note,
+                    createdAt = it.createdAt,
+                )
             },
             templateItems = snap.items.map {
                 TemplateItemDto(
@@ -514,9 +593,11 @@ class BackupManager(
         }
 
         val createdPhotos = mutableListOf<String>()
-        val existingPhotos = db.exerciseDao().allOnce()
-            .flatMap { listOfNotNull(it.machinePhotoPath, it.techniquePhotoPath) }
-            .toSet()
+        val existingPhotos = (
+            db.exerciseDao().allOnce()
+                .flatMap { listOfNotNull(it.machinePhotoPath, it.techniquePhotoPath) } +
+                db.progressPhotoDao().allOnce().map { it.photoPath }
+            ).toSet()
 
         fun restoreTrackedPhoto(base64: String): String? =
             restorePhoto(base64)?.also { createdPhotos += it }
@@ -526,6 +607,7 @@ class BackupManager(
         val sets: List<SetLogEntity>
         val goals: List<GoalEntity>
         val bodyMeasurements: List<BodyMeasurementEntity>
+        val progressPhotos: List<ProgressPhotoEntity>
         try {
             val uniqueExerciseDtos = payload.exercises.distinctBy { it.id }
             val exerciseIds = uniqueExerciseDtos.map { it.id }.toSet()
@@ -561,8 +643,39 @@ class BackupManager(
                         .getOrDefault(Progression.DOUBLE),
                 )
             }
+            val rawPrograms = payload.programs
+                .distinctBy { it.id }
+                .filter { it.id > 0 }
+                .map {
+                    TrainingProgramEntity(
+                        id = it.id,
+                        name = it.name.trim().ifEmpty { "Программа" }.take(120),
+                        isActive = it.isActive,
+                        createdAt = it.createdAt,
+                    )
+                }
+            val programs = when {
+                rawPrograms.isEmpty() -> listOf(
+                    TrainingProgramEntity(id = 1L, name = "Основная программа", isActive = true, createdAt = 0L),
+                )
+                rawPrograms.count { it.isActive } == 1 -> rawPrograms
+                else -> {
+                    val activeId = rawPrograms.firstOrNull { it.isActive }?.id ?: rawPrograms.first().id
+                    rawPrograms.map { it.copy(isActive = it.id == activeId) }
+                }
+            }
+            val programIds = programs.mapTo(mutableSetOf()) { it.id }
+            val fallbackProgramId = programs.first { it.isActive }.id
+
             val templates = uniqueTemplateDtos.map {
-                WorkoutTemplateEntity(it.id, it.name.take(120), it.dayOfWeek?.takeIf { d -> d in 1..7 }, it.sortOrder, it.isArchived)
+                WorkoutTemplateEntity(
+                    id = it.id,
+                    name = it.name.take(120),
+                    dayOfWeek = it.dayOfWeek?.takeIf { d -> d in 1..7 },
+                    sortOrder = it.sortOrder,
+                    isArchived = it.isArchived,
+                    programId = it.programId.takeIf { pid -> pid in programIds } ?: fallbackProgramId,
+                )
             }
             val items = payload.templateItems
                 .filter { it.templateId in templateIds && it.exerciseId in exerciseIds }
@@ -760,6 +873,37 @@ class BackupManager(
                     createdAt = it.createdAt,
                 )
             }
+            val foodByBarcode = LinkedHashMap<String, FoodProductEntity>()
+            payload.foodProducts.forEach { dto ->
+                val barcode = dto.barcode.trim().take(32)
+                if (barcode.isEmpty()) return@forEach
+                foodByBarcode[barcode] = FoodProductEntity(
+                    id = dto.id,
+                    barcode = barcode,
+                    name = dto.name.trim().ifEmpty { barcode }.take(120),
+                    brand = dto.brand.trim().take(80),
+                    kcalPer100g = dto.kcalPer100g.coerceIn(0, 1_500),
+                    proteinPer100g = dto.proteinPer100g.finiteOr(0.0, 0.0, 100.0),
+                    fatPer100g = dto.fatPer100g.finiteOr(0.0, 0.0, 100.0),
+                    carbsPer100g = dto.carbsPer100g.finiteOr(0.0, 0.0, 100.0),
+                    defaultGrams = dto.defaultGrams.finiteOr(100.0, 1.0, 5_000.0),
+                    updatedAt = dto.updatedAt,
+                )
+            }
+            val foodProducts = foodByBarcode.values.toList()
+            progressPhotos = payload.progressPhotos.distinctBy { it.id }.mapNotNull { dto ->
+                val path = dto.photoBase64?.let(::restoreTrackedPhoto)
+                    ?: photos.file(dto.photoPath)?.absolutePath
+                    ?: return@mapNotNull null
+                ProgressPhotoEntity(
+                    id = dto.id,
+                    epochDay = dto.epochDay,
+                    photoPath = path,
+                    pose = dto.pose.takeIf { it in ProgressPhotoPose.codes } ?: ProgressPhotoPose.FRONT.name,
+                    note = dto.note.take(200),
+                    createdAt = dto.createdAt,
+                )
+            }
 
             db.withTransaction {
                 db.goalDao().clearTests()
@@ -772,13 +916,17 @@ class BackupManager(
                 db.sessionDao().clearSessions()
                 db.templateDao().clearItems()
                 db.templateDao().clearTemplates()
+                db.trainingProgramDao().clear()
                 db.exerciseDao().clearPainMarks()
                 db.exerciseDao().clear()
                 db.metricsDao().clearWeights()
                 db.metricsDao().clearCardio()
                 db.nutritionDao().clear()
+                db.foodProductDao().clear()
+                db.progressPhotoDao().clear()
 
                 db.exerciseDao().insertAll(exercises)
+                programs.forEach { db.trainingProgramDao().upsert(it) }
                 templates.forEach { db.templateDao().upsertTemplate(it) }
                 items.forEach { db.templateDao().upsertItem(it) }
                 sessions.forEach { db.sessionDao().upsertSession(it) }
@@ -793,6 +941,8 @@ class BackupManager(
                 goalTests.forEach { db.goalDao().upsertTest(it) }
                 statusHistory.forEach { db.goalDao().insertStatusHistory(it) }
                 nutrition.forEach { db.nutritionDao().upsert(it) }
+                foodProducts.forEach { db.foodProductDao().upsert(it) }
+                progressPhotos.forEach { db.progressPhotoDao().upsert(it) }
             }
         } catch (cancelled: CancellationException) {
             createdPhotos.forEach(photos::delete)
@@ -803,9 +953,10 @@ class BackupManager(
         }
 
         // Удаляем прежние фото, на которые импортированная база больше не ссылается.
-        val referencedPhotos = exercises
-            .flatMap { listOfNotNull(it.machinePhotoPath, it.techniquePhotoPath) }
-            .toSet()
+        val referencedPhotos = (
+            exercises.flatMap { listOfNotNull(it.machinePhotoPath, it.techniquePhotoPath) } +
+                progressPhotos.map { it.photoPath }
+            ).toSet()
         (existingPhotos - referencedPhotos).forEach(photos::delete)
 
         // The data is already committed; a rescheduling failure must not be
@@ -899,10 +1050,11 @@ class BackupManager(
          * 5 — цели, критерии, замеры, ручные тесты, история статусов, секунды и метры.
          * 6 — необязательный блок настроек пользователя.
          * 7 — дневник питания (`nutrition`).
+         * 8 — программы тренировок (`programs`), кэш продуктов (`foodProducts`) и фото прогресса (`progressPhotos`).
          */
-        const val SCHEMA_VERSION = 7
+        const val SCHEMA_VERSION = 8
         private val GOAL_STATUSES = setOf("ACTIVE", "ACHIEVED", "DEFERRED")
-        private val MEASUREMENT_TYPES = setOf("CHEST", "WAIST", "ARM")
+        private val MEASUREMENT_TYPES = BodyMeasurementType.codes
         private const val MAX_PHOTO_BYTES = 8L * 1024 * 1024
     }
 }

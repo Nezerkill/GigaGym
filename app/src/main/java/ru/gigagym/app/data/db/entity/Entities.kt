@@ -35,13 +35,26 @@ data class ExerciseEntity(
     @ColumnInfo(defaultValue = "'DOUBLE'") val progression: Progression = Progression.DOUBLE,
 )
 
-@Entity(tableName = "workout_templates")
+@Entity(
+    tableName = "workout_templates",
+    indices = [Index("programId")],
+)
 data class WorkoutTemplateEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val dayOfWeek: Int? = null,
     val sortOrder: Int = 0,
     @ColumnInfo(defaultValue = "0") val isArchived: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val programId: Long = 1L,
+)
+
+/** Тренировочная программа (сплит), объединяющая набор шаблонов дней. */
+@Entity(tableName = "training_programs")
+data class TrainingProgramEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(defaultValue = "0") val isActive: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
 )
 
 @Entity(
@@ -328,4 +341,37 @@ data class NutritionEntryEntity(
     val fatG: Double = 0.0,
     val carbsG: Double = 0.0,
     val createdAt: Long = 0,
+)
+
+/** Локальный кэш продуктов по штрихкоду (Open Food Facts / ручной ввод). */
+@Entity(
+    tableName = "food_products",
+    indices = [Index(value = ["barcode"], unique = true)],
+)
+data class FoodProductEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val barcode: String,
+    val name: String,
+    @ColumnInfo(defaultValue = "''") val brand: String = "",
+    val kcalPer100g: Int,
+    val proteinPer100g: Double,
+    val fatPer100g: Double,
+    val carbsPer100g: Double,
+    @ColumnInfo(defaultValue = "100.0") val defaultGrams: Double = 100.0,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = 0,
+)
+
+/** Фото прогресса тела: сам файл лежит в PhotoStore, здесь метаданные и путь. */
+@Entity(
+    tableName = "progress_photos",
+    indices = [Index("epochDay")],
+)
+data class ProgressPhotoEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val epochDay: Long,
+    val photoPath: String,
+    /** Ракурс: FRONT, SIDE, BACK. */
+    @ColumnInfo(defaultValue = "'FRONT'") val pose: String = "FRONT",
+    @ColumnInfo(defaultValue = "''") val note: String = "",
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
 )

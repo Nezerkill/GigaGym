@@ -93,11 +93,16 @@ fun MuscleBodyDiagram(
     side: BodySide,
     onSelect: (MuscleGroup) -> Unit,
     modifier: Modifier = Modifier,
+    /** Если задано — режим тепловой карты (число рабочих подходов за 7 дней по группам). */
+    heatmapSets: Map<MuscleGroup, Int>? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val bodyFill = colors.onSurfaceVariant.copy(alpha = 0.24f)
     val hairFill = colors.onSurfaceVariant.copy(alpha = 0.58f)
     val highlightFill = colors.primary
+    val heatLow = colors.tertiary.copy(alpha = 0.42f)
+    val heatMid = colors.primary.copy(alpha = 0.62f)
+    val heatHigh = colors.primary
     val separation = colors.surfaceContainerLow
     val currentOnSelect by rememberUpdatedState(onSelect)
     val parts by produceState<List<ParsedPart>>(initialValue = emptyList(), key1 = side) {
@@ -155,6 +160,10 @@ fun MuscleBodyDiagram(
                     bodyFill = bodyFill,
                     hairFill = hairFill,
                     highlightFill = highlightFill,
+                    heatLow = heatLow,
+                    heatMid = heatMid,
+                    heatHigh = heatHigh,
+                    heatmapSets = heatmapSets,
                     separation = separation,
                 )
             }
@@ -168,10 +177,12 @@ fun MuscleBodyDiagram(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(groups, key = { it.name }) { group ->
+                val count = heatmapSets?.get(group)
+                val chipText = if (count != null) "${group.shortLabel} · $count" else group.shortLabel
                 FilterChip(
                     selected = selected == group,
                     onClick = { onSelect(group) },
-                    label = { Text(group.shortLabel) },
+                    label = { Text(chipText) },
                 )
             }
         }
@@ -203,6 +214,10 @@ private fun DrawScope.drawFigure(
     bodyFill: Color,
     hairFill: Color,
     highlightFill: Color,
+    heatLow: Color,
+    heatMid: Color,
+    heatHigh: Color,
+    heatmapSets: Map<MuscleGroup, Int>?,
     separation: Color,
 ) {
     val transform = bodyTransform(side, size.width, size.height)
@@ -213,7 +228,20 @@ private fun DrawScope.drawFigure(
         canvas.translate(transform.dx, transform.dy)
         canvas.scale(transform.scale, transform.scale)
         baseParts(parts, selected).forEach { part ->
-            drawPart(part, if (part.slug == "hair") hairFill else bodyFill, separation, strokeWidth)
+            val fill = when {
+                part.slug == "hair" -> hairFill
+                heatmapSets != null && part.group != null -> {
+                    val sets = heatmapSets[part.group] ?: 0
+                    when {
+                        sets >= 12 -> heatHigh
+                        sets >= 6 -> heatMid
+                        sets >= 1 -> heatLow
+                        else -> bodyFill
+                    }
+                }
+                else -> bodyFill
+            }
+            drawPart(part, fill, separation, strokeWidth)
         }
         highlightedParts(parts, selected).forEach { part ->
             drawPart(part, highlightFill, separation, strokeWidth)

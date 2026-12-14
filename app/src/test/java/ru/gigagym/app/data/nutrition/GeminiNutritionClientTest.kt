@@ -171,4 +171,39 @@ class GeminiNutritionClientTest {
         assertTrue(result is NutritionAnalysis.Failure)
         assertEquals(1, calls)
     }
+
+    @Test
+    fun `transient eof stream error is retried once and succeeds`() = runBlocking {
+        var calls = 0
+        val client = GeminiNutritionClient(
+            transport = { _, _ ->
+                calls++
+                if (calls == 1) throw java.io.IOException("unexpected end of stream on com.android.okhttp.Address@1234")
+                geminiResponse(
+                    """[{"name":"Бутерброд","grams":90,"kcal":210,"protein":9,"fat":8,"carbs":24}]""",
+                )
+            },
+        )
+
+        val result = client.analyze("", "key", imageBase64 = "AAAA")
+
+        assertTrue(result is NutritionAnalysis.Success)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `repeated eof error shows friendly russian message instead of okhttp internals`() = runBlocking {
+        val client = GeminiNutritionClient(
+            transport = { _, _ ->
+                throw java.io.IOException("unexpected end of stream on com.android.okhttp.Address@58e1c85a")
+            },
+        )
+
+        val result = client.analyze("суп", "key")
+
+        assertTrue(result is NutritionAnalysis.Failure)
+        val message = (result as NutritionAnalysis.Failure).message
+        assertFalse(message.contains("okhttp", ignoreCase = true))
+        assertTrue(message.contains("прервалось", ignoreCase = true))
+    }
 }

@@ -47,3 +47,33 @@ enum class ThemeMode(val label: String) {
     LIGHT("Светлая"),
     DARK("Тёмная"),
 }
+
+/** Виды обхватов тела в журнале замеров и целях. */
+enum class BodyMeasurementType(val label: String) {
+    SHOULDERS("Плечи"),
+    CHEST("Грудь"),
+    WAIST("Талия"),
+    HIPS("Бёдра"),
+    ARM("Рука"),
+    THIGH("Бедро"),
+    CALF("Икра");
+
+    companion object {
+        val codes: Set<String> = entries.mapTo(mutableSetOf()) { it.name }
+        fun fromCode(code: String): BodyMeasurementType? = entries.firstOrNull { it.name == code }
+        fun labelOf(code: String): String = fromCode(code)?.label ?: code
+    }
+}
+
+/** Ракурсы фото прогресса. */
+enum class ProgressPhotoPose(val label: String) {
+    FRONT("Спереди"),
+    SIDE("Сбоку"),
+    BACK("Сзади");
+
+    companion object {
+        val codes: Set<String> = entries.mapTo(mutableSetOf()) { it.name }
+        fun fromCode(code: String): ProgressPhotoPose = entries.firstOrNull { it.name == code } ?: FRONT
+        fun labelOf(code: String): String = fromCode(code).label
+    }
+}

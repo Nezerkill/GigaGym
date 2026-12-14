@@ -35,9 +35,18 @@ data class SettingsState(
     val plateWeightsKg: Set<Double> = setOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25),
     /** Выгружать завершённую тренировку в Health Connect автоматически. */
     val healthAutoExport: Boolean = false,
-    /** Дневная цель по калориям и белку. */
+    /** Дневная цель по калориям и БЖУ. */
     val nutritionKcalTarget: Int = 2200,
     val nutritionProteinTarget: Int = 120,
+    val nutritionFatTarget: Int = 70,
+    val nutritionCarbsTarget: Int = 250,
+    /** Автоматический локальный бэкап в выбранную SAF-папку. */
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupTreeUri: String = "",
+    val autoBackupIntervalDays: Int = 7,
+    val autoBackupKeepCount: Int = 5,
+    val autoBackupLastEpochMillis: Long = 0L,
+    val autoBackupLastError: String = "",
 ) {
     val programStart: LocalDate
         get() = if (programStartEpochDay > 0) {
@@ -106,6 +115,15 @@ class AppSettings(context: Context) {
             plateWeightsKg = validPlates,
             nutritionKcalTarget = imported.nutritionKcalTarget.coerceIn(800, 10_000),
             nutritionProteinTarget = imported.nutritionProteinTarget.coerceIn(20, 500),
+            nutritionFatTarget = imported.nutritionFatTarget.coerceIn(15, 300),
+            nutritionCarbsTarget = imported.nutritionCarbsTarget.coerceIn(20, 1_000),
+            // SAF-URI и локальный статус автобэкапа привязаны к конкретному устройству.
+            autoBackupEnabled = current.autoBackupEnabled,
+            autoBackupTreeUri = current.autoBackupTreeUri,
+            autoBackupIntervalDays = imported.autoBackupIntervalDays.coerceIn(1, 30),
+            autoBackupKeepCount = imported.autoBackupKeepCount.coerceIn(1, 30),
+            autoBackupLastEpochMillis = current.autoBackupLastEpochMillis,
+            autoBackupLastError = current.autoBackupLastError,
         )
     }
 

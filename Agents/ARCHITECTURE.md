@@ -84,12 +84,14 @@ app/src/main/java/ru/gigagym/app/
 `onDataChanged` → `WidgetUpdater.request()`, поэтому виджет обновляется без
 фонового сервиса.
 
-## Модель данных (Room, версия 7)
+## Модель данных (Room, версия 8)
 
 - `exercises` — каталог; `isCustom`, `isTimed`, `isArchived`, `distanceCapable`
   (переноска может хранить метры), фото-пути, шаг веса, диапазон повторов,
   отдых, инструкция, вес грифа.
-- `workout_templates` — тренировка и её день недели (`dayOfWeek`, nullable).
+- `workout_templates` — тренировка, её день недели (`dayOfWeek`, nullable) и
+  программа (`programId`, по умолчанию `1`). `training_programs` — именованные
+  программы/сплиты с флагом `isActive`.
 - `template_exercises` — состав шаблона: подходы, диапазон, заметка, порядок.
 - `sessions` — факт тренировки; `finishedAt = null` — активная.
 - `session_exercises` — снимок плана на старте (замена «только сегодня»,
@@ -99,8 +101,9 @@ app/src/main/java/ru/gigagym/app/
   `distanceMeters`; единицы не смешиваются. Для старых timed-подходов миграция
   копирует `reps` в `durationSeconds`, сохраняя прежние `reps`.
 - `body_weights`, `cardio_logs` — метрики. `body_measurements` — журнал обхватов
-  (`CHEST`/`WAIST`/`ARM`, см), уникальный по дате и типу: повторный ввод
-  обновляет значение.
+  (`SHOULDERS`/`CHEST`/`WAIST`/`HIPS`/`ARM`/`THIGH`/`CALF`, см), уникальный по
+  дате и типу: повторный ввод обновляет значение. `progress_photos` — фото
+  прогресса тела (`FRONT`/`SIDE`/`BACK`) с путями в `PhotoStore`.
 - `goals` — цель: статус `ACTIVE`/`ACHIEVED`/`DEFERRED`, дата достижения,
   агрегация `AVERAGE`/`MINIMUM`, напоминания (`remindersEnabled`,
   `reminderIntervalDays`, `lastReviewedEpochDay`). `goal_criteria` — критерии
@@ -111,18 +114,21 @@ app/src/main/java/ru/gigagym/app/
   повторяющейся зоны находится в `PainTracking`.
 - `nutrition_entries` хранит записи дневника питания по дате (`epochDay`),
   приёму пищи (`BREAKFAST`/`LUNCH`/`DINNER`/`SNACK`), граммам, калориям и БЖУ.
+  `food_products` кэширует продукты по штрихкоду (`barcode`, unique) для
+  офлайн-повтора и поиска Open Food Facts.
 - Миграции обязательны с первой версии: `Migrations.ALL`, SQL в `MigrationSql.kt`,
   экспортированные схемы в `app/schemas`. Тест: `MigrationTest` (все переходы
-  v1→v2 … v6→v7 и сквозная цепочка v1→v7).
-- JSON-бэкап: схема 7, все сущности + архивные шаблоны, метки боли, цели,
-  критерии, ручные тесты, обхваты, дневник питания (`nutrition`),
+  v1→v2 … v7→v8 и сквозная цепочка v1→v8).
+- JSON-бэкап: схема 8, все сущности + программы, архивные шаблоны, метки боли, цели,
+  критерии, ручные тесты, обхваты, дневник питания (`nutrition`), кэш продуктов
+  (`foodProducts`), фото прогресса (`progressPhotos`),
   `durationSeconds`/`distanceMeters` и `distanceCapable`; фото передаются в
   base64 и восстанавливаются в приватную папку. Импорт транзакционный, проверяет
   схему и порядок FK, дедуплицирует уникальные ключи и откатывает временные фото
-  при ошибке; ссылки на отсутствующие упражнения/цели отбрасываются. Schema 6
-  добавила необязательные настройки приложения, schema 7 — дневник питания;
-  старые payload schema 4/5/6 читаются через defaults. Ключ Gemini API в бэкап
-  не попадает.
+  при ошибке; ссылки на отсутствующие упражнения/цели отбрасываются. Автобэкап
+  в SAF-папку (`AutoBackupManager` + `AutoBackupWorker`) сохраняет копии по
+  расписанию с ротацией N последних файлов. Старые payload schema 4..7 читаются
+  через defaults. Ключ Gemini API в бэкап не попадает.
 
 ## Ключевая логика
 
@@ -249,7 +255,7 @@ library, exercise/{id}, exerciseEdit/{id} (0 — новое).
 - Фото (`ui/components/Common.kt`) декодируются с `inSampleSize` и кэшируются
   в `LruCache` (24 МБ); крупные файлы передаются с downsample до 192 px.
   Поддерживаются пути `asset:exercises/...`.
-- Встроенные фото каталога — `data/media/ExerciseMedia.kt` + 97 WebP в
+- Встроенные фото каталога — `data/media/ExerciseMedia.kt` + 307 WebP в
   `assets/exercises` (Free Exercise DB, Unlicense/public domain). Своё фото
   упражнения важнее встроенного; в базу и бэкап асесты не попадают.
 - Переходы `NavHost` — fade 150/100 мс; тяжёлые расчёты (`WorkoutSummary`,

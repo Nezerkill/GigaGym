@@ -1,6 +1,8 @@
 package ru.gigagym.app.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,17 +12,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** Сводка по точкам графика: границы, последнее значение и число точек. */
 internal data class ChartSummary(
@@ -99,11 +107,12 @@ fun LineChart(
         }
         return
     }
-    val finitePairs = remember(points, markers) {
+    val finitePairs = remember(points, markers, xLabels) {
         points.mapIndexedNotNull { index, value ->
             if (!value.isFinite()) return@mapIndexedNotNull null
             val marked = markers.size == points.size && markers[index]
-            value to marked
+            val label = xLabels.getOrNull(index).orEmpty()
+            Triple(value, marked, label)
         }
     }
     if (finitePairs.size < 2) {
@@ -119,22 +128,55 @@ fun LineChart(
     }
     val finitePoints = finitePairs.map { it.first }
     val finiteMarkers = finitePairs.map { it.second }
+    val finiteLabels = finitePairs.map { it.third }
+    var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
     val minValue = summary.min
     val maxValue = summary.max
     val lastValue = summary.last
     val range = max(0.5f, maxValue - minValue)
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val markerColor = MaterialTheme.colorScheme.error
+    val selectedLineColor = MaterialTheme.colorScheme.tertiary
     val hasMarkers = finiteMarkers.any { it }
     val description = remember(points, xLabels, chartDescription) {
         chartDescription?.takeIf { it.isNotBlank() } ?: describeChart(points, xLabels).orEmpty()
     }
     val edges = remember(xLabels) { edgeLabels(xLabels) }
     val (firstLabel, lastLabel) = edges
+    selectedIndex?.takeIf { it in finitePoints.indices }?.let { idx ->
+        val labelPrefix = finiteLabels.getOrNull(idx)?.takeIf { it.isNotBlank() }?.let { "$it: " }.orEmpty()
+        Text(
+            "$labelPrefix${formatShort(finitePoints[idx])}",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
     Canvas(
-        modifier = modifier.fillMaxWidth().height(height).semantics {
-            contentDescription = description
-        },
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .pointerInput(finitePoints) {
+                detectTapGestures { offset ->
+                    val stepX = size.width / (finitePoints.size - 1).toFloat()
+                    if (stepX > 0f) {
+                        val idx = (offset.x / stepX).roundToInt().coerceIn(0, finitePoints.lastIndex)
+                        selectedIndex = if (selectedIndex == idx) null else idx
+                    }
+                }
+            }
+            .pointerInput(finitePoints) {
+                detectHorizontalDragGestures { change, _ ->
+                    val stepX = size.width / (finitePoints.size - 1).toFloat()
+                    if (stepX > 0f) {
+                        selectedIndex = (change.position.x / stepX).roundToInt().coerceIn(0, finitePoints.lastIndex)
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = description
+            },
     ) {
         val stepX = size.width / (finitePoints.size - 1).toFloat()
         fun y(value: Float): Float {
@@ -150,6 +192,15 @@ fun LineChart(
                 strokeWidth = 1f,
             )
         }
+        selectedIndex?.takeIf { it in finitePoints.indices }?.let { idx ->
+            val x = idx * stepX
+            drawLine(
+                color = selectedLineColor.copy(alpha = 0.6f),
+                start = Offset(x, 0f),
+                end = Offset(x, size.height),
+                strokeWidth = 2f,
+            )
+        }
         val path = Path()
         finitePoints.forEachIndexed { index, value ->
             val x = index * stepX
@@ -158,7 +209,12 @@ fun LineChart(
         }
         drawPath(path = path, color = lineColor, style = Stroke(width = 4f))
         finitePoints.forEachIndexed { index, value ->
-            drawCircle(color = lineColor, radius = 5f, center = Offset(index * stepX, y(value)))
+            val isSelected = selectedIndex == index
+            drawCircle(
+                color = if (isSelected) selectedLineColor else lineColor,
+                radius = if (isSelected) 8f else 5f,
+                center = Offset(index * stepX, y(value)),
+            )
         }
         // Метки боли рисуются поверх линии, чтобы их было видно на любой точке.
         if (hasMarkers) {
@@ -223,6 +279,8 @@ fun BarChart(
         return
     }
     val maxValue = remember(values) { values.max().coerceAtLeast(1f) }
+    var selectedIndex by remember(values) { mutableStateOf<Int?>(null) }
+    val selectedColor = MaterialTheme.colorScheme.tertiary
     val description = remember(values, labels, chartDescription) {
         chartDescription?.takeIf { it.isNotBlank() } ?: buildString {
             append("Столбчатый график: столбцов ${values.size}, максимум ${formatShort(maxValue)}")
@@ -231,18 +289,53 @@ fun BarChart(
             }
         }
     }
+    selectedIndex?.takeIf { it in values.indices }?.let { idx ->
+        val labelPrefix = labels.getOrNull(idx)?.takeIf { it.isNotBlank() }?.let { "$it: " }.orEmpty()
+        Text(
+            "$labelPrefix${formatShort(values[idx])}",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
     Canvas(
-        modifier = modifier.fillMaxWidth().height(height).semantics {
-            contentDescription = description
-        },
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .pointerInput(values) {
+                detectTapGestures { offset ->
+                    val slot = size.width / values.size.toFloat()
+                    if (slot > 0f) {
+                        val idx = (offset.x / slot).toInt().coerceIn(0, values.lastIndex)
+                        selectedIndex = if (selectedIndex == idx) null else idx
+                    }
+                }
+            }
+            .pointerInput(values) {
+                detectHorizontalDragGestures { change, _ ->
+                    val slot = size.width / values.size.toFloat()
+                    if (slot > 0f) {
+                        selectedIndex = (change.position.x / slot).toInt().coerceIn(0, values.lastIndex)
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = description
+            },
     ) {
         val slot = size.width / values.size
         val barWidth = slot * 0.6f
         values.forEachIndexed { index, value ->
             val barHeight = (value / maxValue) * (size.height * 0.9f)
             val left = index * slot + (slot - barWidth) / 2
+            val isSelected = selectedIndex == index
             drawRoundRect(
-                color = if (value <= 0f) barColor.copy(alpha = 0.2f) else barColor,
+                color = when {
+                    isSelected -> selectedColor
+                    value <= 0f -> barColor.copy(alpha = 0.2f)
+                    else -> barColor
+                },
                 topLeft = Offset(left, size.height - barHeight),
                 size = androidx.compose.ui.geometry.Size(barWidth, barHeight.coerceAtLeast(2f)),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),

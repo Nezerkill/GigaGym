@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
+import ru.gigagym.app.data.db.entity.TrainingProgramEntity
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
@@ -87,6 +90,9 @@ fun ScheduleScreen(
     var deleteItemTarget by remember { mutableStateOf<ScheduleItemUi?>(null) }
     var deleteTemplateTarget by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
     var picker by remember { mutableStateOf<PickerState?>(null) }
+    var showCreateProgram by remember { mutableStateOf(false) }
+    var renameProgramTarget by remember { mutableStateOf<TrainingProgramEntity?>(null) }
+    var deleteProgramTarget by remember { mutableStateOf<TrainingProgramEntity?>(null) }
 
     Scaffold(
         topBar = { ScreenTopBar(title = "Расписание", onBack = onBack) },
@@ -99,6 +105,17 @@ fun ScheduleScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                ProgramSwitcherCard(
+                    programs = state.programs,
+                    activeProgram = state.activeProgram,
+                    onSelect = viewModel::switchProgram,
+                    onCreate = { showCreateProgram = true },
+                    onRename = { state.activeProgram?.let { renameProgramTarget = it } },
+                    onDelete = { state.activeProgram?.let { deleteProgramTarget = it } },
+                )
+            }
+
             item {
                 WeekDayPicker(
                     selectedDay = state.selectedDay,
@@ -295,6 +312,42 @@ fun ScheduleScreen(
                 deleteTemplateTarget = null
             },
             onDismiss = { deleteTemplateTarget = null },
+        )
+    }
+
+    if (showCreateProgram) {
+        CreateProgramDialog(
+            canCopyCurrent = state.activeProgram != null,
+            onDismiss = { showCreateProgram = false },
+            onConfirm = { name, copy ->
+                showCreateProgram = false
+                viewModel.createProgram(name, copy)
+            },
+        )
+    }
+
+    renameProgramTarget?.let { program ->
+        RenameTemplateDialog(
+            initialName = program.name,
+            onDismiss = { renameProgramTarget = null },
+            onConfirm = { newName ->
+                renameProgramTarget = null
+                viewModel.renameProgram(program.id, newName)
+            },
+        )
+    }
+
+    deleteProgramTarget?.let { program ->
+        ConfirmDialog(
+            title = "Удалить программу?",
+            text = "«${program.name}» и все её шаблоны дней будут удалены. История тренировок останется.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteProgram(program.id)
+                deleteProgramTarget = null
+            },
+            onDismiss = { deleteProgramTarget = null },
         )
     }
 
@@ -828,6 +881,104 @@ private fun PlanGeneratorDialog(
                 enabled = equipment.isNotEmpty(),
                 onClick = { onConfirm(equipment, goal) },
             ) { Text("Сгенерировать") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+@Composable
+private fun ProgramSwitcherCard(
+    programs: List<TrainingProgramEntity>,
+    activeProgram: TrainingProgramEntity?,
+    onSelect: (Long) -> Unit,
+    onCreate: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Программа",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (activeProgram != null) {
+                IconButton(onClick = onRename, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Переименовать программу", modifier = Modifier.size(18.dp))
+                }
+                if (programs.size > 1) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Удалить программу", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            programs.forEach { program ->
+                FilterChip(
+                    selected = program.id == activeProgram?.id,
+                    onClick = { onSelect(program.id) },
+                    label = { Text(program.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            AssistChip(
+                onClick = onCreate,
+                label = { Text("+ Новая") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreateProgramDialog(
+    canCopyCurrent: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, copyCurrent: Boolean) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var copyCurrent by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новая программа") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(80) },
+                    label = { Text("Название") },
+                    placeholder = { Text("Например, Дом с гантелями") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (canCopyCurrent) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { copyCurrent = !copyCurrent },
+                    ) {
+                        Checkbox(checked = copyCurrent, onCheckedChange = { copyCurrent = it })
+                        Text(
+                            "Скопировать шаблоны из текущей программы",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name, copyCurrent) },
+                enabled = name.isNotBlank(),
+            ) { Text("Создать") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }

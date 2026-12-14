@@ -539,6 +539,68 @@ class BackupManagerImportTest {
         unit = unit,
     )
 
+    @Test
+    fun schema8RoundTripPreservesProgramsFoodProductsProgressPhotosAndExtendedMeasurements() = runBlocking {
+        val sampleImageBase64 = java.util.Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3, 4, 5))
+        val payload = BackupPayload(
+            schema = BackupManager.SCHEMA_VERSION,
+            exercises = listOf(exerciseDto()),
+            programs = listOf(
+                TrainingProgramDto(id = 1, name = "Зал", isActive = false, createdAt = 10),
+                TrainingProgramDto(id = 2, name = "Дом", isActive = true, createdAt = 20),
+            ),
+            templates = listOf(
+                TemplateDto(id = 10, name = "День А", dayOfWeek = 1, sortOrder = 0, programId = 1),
+                TemplateDto(id = 11, name = "Дом А", dayOfWeek = 2, sortOrder = 0, programId = 2),
+            ),
+            bodyMeasurements = listOf(
+                BodyMeasurementDto(id = 1, epochDay = 20_100, type = "SHOULDERS", centimeters = 122.0),
+                BodyMeasurementDto(id = 2, epochDay = 20_100, type = "THIGH", centimeters = 58.5),
+            ),
+            foodProducts = listOf(
+                FoodProductDto(
+                    id = 7,
+                    barcode = "4607004891234",
+                    name = "Творог",
+                    brand = "Ферма",
+                    kcalPer100g = 121,
+                    proteinPer100g = 18.0,
+                    fatPer100g = 5.0,
+                    carbsPer100g = 3.0,
+                    defaultGrams = 180.0,
+                ),
+            ),
+            progressPhotos = listOf(
+                ProgressPhotoDto(
+                    id = 3,
+                    epochDay = 20_100,
+                    photoPath = "/ignored/other-device.jpg",
+                    photoBase64 = sampleImageBase64,
+                    pose = "SIDE",
+                    note = "утро",
+                    createdAt = 1234,
+                ),
+            ),
+        )
+
+        val imported = manager.importJson(encode(payload))
+        assertTrue(imported.success)
+        assertEquals(2, db.trainingProgramDao().allOnce().size)
+        assertEquals(2L, db.trainingProgramDao().activeOnce()?.id)
+        assertEquals(listOf("Дом А"), db.templateDao().templatesOnce().map { it.name })
+        assertEquals(2, db.bodyMeasurementDao().allOnce().size)
+        assertEquals("Творог", db.foodProductDao().byBarcode("4607004891234")?.name)
+        val restoredPhoto = db.progressPhotoDao().allOnce().single()
+        assertEquals("SIDE", restoredPhoto.pose)
+        assertTrue(File(restoredPhoto.photoPath).isFile)
+
+        val exported = manager.exportPayload()
+        assertEquals(BackupManager.SCHEMA_VERSION, exported.schema)
+        assertEquals(2, exported.programs.size)
+        assertEquals(1, exported.foodProducts.size)
+        assertEquals(sampleImageBase64, exported.progressPhotos.single().photoBase64)
+    }
+
     private fun oldExerciseEntity() = ExerciseEntity(
         id = 99,
         name = "Старое упражнение",

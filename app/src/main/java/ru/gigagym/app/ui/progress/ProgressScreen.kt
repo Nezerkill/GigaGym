@@ -3,6 +3,8 @@ package ru.gigagym.app.ui.progress
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +49,8 @@ import ru.gigagym.app.data.backup.CARDIO_TYPES
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
+import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
+import ru.gigagym.app.data.model.BodyMeasurementType
 import ru.gigagym.app.domain.LoadZone
 import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.MuscleGroupVolume
@@ -89,6 +93,7 @@ fun ProgressScreen(
     var cardioToEdit by remember { mutableStateOf<CardioLogEntity?>(null) }
     var weightToDelete by remember { mutableStateOf<BodyWeightEntity?>(null) }
     var cardioToDelete by remember { mutableStateOf<CardioLogEntity?>(null) }
+    var photoToDelete by remember { mutableStateOf<ProgressPhotoEntity?>(null) }
     var showAllRecords by remember { mutableStateOf(false) }
     val shownRecords = remember(state.records, showAllRecords) {
         if (showAllRecords) state.records else state.records.take(10)
@@ -162,6 +167,20 @@ fun ProgressScreen(
                     onDelete = { measurementToDelete = it },
                 )
             }
+
+            item { SectionTitle("Фото прогресса") }
+            item {
+                ProgressPhotosCard(
+                    photos = state.progressPhotos,
+                    onAddPhoto = { uri, date, pose, note ->
+                        viewModel.addProgressPhoto(uri, date, pose, note)
+                    },
+                    onDeletePhoto = { photoToDelete = it },
+                )
+            }
+
+            item { SectionTitle("Питание") }
+            item { NutritionHistoryCard(state.nutritionHistory) }
 
             item { SectionTitle("Объём по неделям") }
             item { WeeklyVolumeCard(state) }
@@ -247,6 +266,20 @@ fun ProgressScreen(
                 weightToDelete = null
             },
             onDismiss = { weightToDelete = null },
+        )
+    }
+
+    photoToDelete?.let { photo ->
+        ConfirmDialog(
+            title = "Удалить фото прогресса?",
+            text = "${Dates.shortWithYear(LocalDate.ofEpochDay(photo.epochDay))} — снимок будет удалён с устройства.",
+            confirmText = "Удалить",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteProgressPhoto(photo.id)
+                photoToDelete = null
+            },
+            onDismiss = { photoToDelete = null },
         )
     }
 
@@ -484,7 +517,8 @@ private fun BodyMeasurementCard(
     onDelete: (BodyMeasurementEntity) -> Unit,
 ) {
     AppCard {
-        listOf("CHEST", "WAIST", "ARM").forEach { type ->
+        BodyMeasurementType.entries.forEach { measurementType ->
+            val type = measurementType.name
             val latest = measurements.firstOrNull { it.type == type }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -542,13 +576,14 @@ private fun BodyMeasurementCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BodyMeasurementDialog(
     measurement: BodyMeasurementEntity?,
     onDismiss: () -> Unit,
     onConfirm: (String, LocalDate, Double) -> Unit,
 ) {
-    var type by remember(measurement) { mutableStateOf(measurement?.type ?: "CHEST") }
+    var type by remember(measurement) { mutableStateOf(measurement?.type ?: BodyMeasurementType.CHEST.name) }
     var date by remember(measurement) {
         mutableStateOf(measurement?.let { LocalDate.ofEpochDay(it.epochDay) } ?: LocalDate.now())
     }
@@ -556,7 +591,7 @@ private fun BodyMeasurementDialog(
         mutableStateOf(measurement?.centimeters?.format().orEmpty())
     }
     val centimeters = valueText.replace(',', '.').toDoubleOrNull()
-    val valid = type in setOf("CHEST", "WAIST", "ARM") &&
+    val valid = type in BodyMeasurementType.codes &&
         centimeters != null && centimeters.isFinite() && centimeters > 0.0
 
     AlertDialog(
@@ -565,14 +600,16 @@ private fun BodyMeasurementDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Область измерения")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("CHEST", "WAIST", "ARM").forEach { option ->
-                        TextButton(onClick = { type = option }) {
-                            Text(
-                                text = measurementTypeName(option),
-                                fontWeight = if (type == option) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    BodyMeasurementType.entries.forEach { option ->
+                        FilterChip(
+                            selected = type == option.name,
+                            onClick = { type = option.name },
+                            label = { Text(option.label) },
+                        )
                     }
                 }
                 DateField(label = "Дата", date = date, onChange = { date = it })
@@ -596,12 +633,8 @@ private fun BodyMeasurementDialog(
     )
 }
 
-private fun measurementTypeName(type: String): String = when (type) {
-    "CHEST" -> "Грудь"
-    "WAIST" -> "Талия"
-    "ARM" -> "Рука"
-    else -> "Замер"
-}
+private fun measurementTypeName(type: String): String =
+    BodyMeasurementType.labelOf(type)
 
 @Composable
 private fun WeeklyVolumeCard(state: ProgressUiState) {

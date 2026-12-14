@@ -9,6 +9,9 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
+import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
+import ru.gigagym.app.data.db.entity.TrainingProgramEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.PainMarkEntity
@@ -91,20 +94,56 @@ interface ExerciseDao {
 interface TemplateDao {
 
     @Transaction
-    @Query("SELECT * FROM workout_templates WHERE isArchived = 0 ORDER BY sortOrder, id")
+    @Query(
+        """
+        SELECT * FROM workout_templates
+        WHERE isArchived = 0
+          AND (
+            programId = (SELECT id FROM training_programs WHERE isActive = 1 LIMIT 1)
+            OR NOT EXISTS (SELECT 1 FROM training_programs WHERE isActive = 1)
+          )
+        ORDER BY sortOrder, id
+        """,
+    )
     fun observeAll(): Flow<List<TemplateWithExercises>>
 
-    /** Снимок всех шаблонов с упражнениями: виджет и разовые отчёты. */
+    /** Снимок всех шаблонов активной программы с упражнениями: виджет и разовые отчёты. */
     @Transaction
-    @Query("SELECT * FROM workout_templates WHERE isArchived = 0 ORDER BY sortOrder, id")
+    @Query(
+        """
+        SELECT * FROM workout_templates
+        WHERE isArchived = 0
+          AND (
+            programId = (SELECT id FROM training_programs WHERE isActive = 1 LIMIT 1)
+            OR NOT EXISTS (SELECT 1 FROM training_programs WHERE isActive = 1)
+          )
+        ORDER BY sortOrder, id
+        """,
+    )
     suspend fun allWithExercisesOnce(): List<TemplateWithExercises>
 
     @Transaction
     @Query("SELECT * FROM workout_templates WHERE id = :id")
     suspend fun withExercises(id: Long): TemplateWithExercises?
 
-    @Query("SELECT * FROM workout_templates WHERE isArchived = 0 ORDER BY sortOrder, id")
+    @Query(
+        """
+        SELECT * FROM workout_templates
+        WHERE isArchived = 0
+          AND (
+            programId = (SELECT id FROM training_programs WHERE isActive = 1 LIMIT 1)
+            OR NOT EXISTS (SELECT 1 FROM training_programs WHERE isActive = 1)
+          )
+        ORDER BY sortOrder, id
+        """,
+    )
     suspend fun templatesOnce(): List<WorkoutTemplateEntity>
+
+    @Query("SELECT * FROM workout_templates WHERE programId = :programId AND isArchived = 0 ORDER BY sortOrder, id")
+    suspend fun templatesForProgram(programId: Long): List<WorkoutTemplateEntity>
+
+    @Query("DELETE FROM workout_templates WHERE programId = :programId")
+    suspend fun deleteTemplatesForProgram(programId: Long)
 
     /** Все шаблоны, включая архивные: нужны для полного бэкапа. */
     @Query("SELECT * FROM workout_templates ORDER BY sortOrder, id")
@@ -200,6 +239,9 @@ interface SessionDao {
 
     @Query("UPDATE session_exercises SET note = :note WHERE id = :id")
     suspend fun setSessionExerciseNote(id: Long, note: String)
+
+    @Query("UPDATE session_exercises SET sortOrder = :order WHERE id = :id")
+    suspend fun setSessionExerciseOrder(id: Long, order: Int)
 
     @Query("DELETE FROM session_exercises WHERE id = :id")
     suspend fun deleteSessionExercise(id: Long)
@@ -388,6 +430,12 @@ interface NutritionDao {
     @Query("SELECT * FROM nutrition_entries WHERE epochDay = :epochDay ORDER BY id")
     fun observeDay(epochDay: Long): Flow<List<NutritionEntryEntity>>
 
+    @Query("SELECT * FROM nutrition_entries ORDER BY epochDay DESC, id DESC")
+    fun observeAll(): Flow<List<NutritionEntryEntity>>
+
+    @Query("SELECT * FROM nutrition_entries WHERE epochDay >= :fromDay AND epochDay <= :toDay ORDER BY epochDay, id")
+    fun observeRange(fromDay: Long, toDay: Long): Flow<List<NutritionEntryEntity>>
+
     @Query("SELECT * FROM nutrition_entries WHERE epochDay = :epochDay ORDER BY id")
     suspend fun dayOnce(epochDay: Long): List<NutritionEntryEntity>
 
@@ -401,5 +449,80 @@ interface NutritionDao {
     suspend fun delete(id: Long)
 
     @Query("DELETE FROM nutrition_entries")
+    suspend fun clear()
+}
+
+@Dao
+interface TrainingProgramDao {
+
+    @Query("SELECT * FROM training_programs ORDER BY id")
+    fun observeAll(): Flow<List<TrainingProgramEntity>>
+
+    @Query("SELECT * FROM training_programs ORDER BY id")
+    suspend fun allOnce(): List<TrainingProgramEntity>
+
+    @Query("SELECT * FROM training_programs WHERE isActive = 1 LIMIT 1")
+    suspend fun activeOnce(): TrainingProgramEntity?
+
+    @Query("SELECT * FROM training_programs WHERE id = :id")
+    suspend fun byId(id: Long): TrainingProgramEntity?
+
+    @Upsert
+    suspend fun upsert(program: TrainingProgramEntity): Long
+
+    @Query("UPDATE training_programs SET isActive = CASE WHEN id = :id THEN 1 ELSE 0 END")
+    suspend fun setActive(id: Long)
+
+    @Query("UPDATE training_programs SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM training_programs WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM training_programs")
+    suspend fun clear()
+}
+
+@Dao
+interface FoodProductDao {
+
+    @Query("SELECT * FROM food_products ORDER BY updatedAt DESC, id DESC")
+    fun observeAll(): Flow<List<FoodProductEntity>>
+
+    @Query("SELECT * FROM food_products ORDER BY id")
+    suspend fun allOnce(): List<FoodProductEntity>
+
+    @Query("SELECT * FROM food_products WHERE barcode = :barcode LIMIT 1")
+    suspend fun byBarcode(barcode: String): FoodProductEntity?
+
+    @Upsert
+    suspend fun upsert(product: FoodProductEntity): Long
+
+    @Query("DELETE FROM food_products WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM food_products")
+    suspend fun clear()
+}
+
+@Dao
+interface ProgressPhotoDao {
+
+    @Query("SELECT * FROM progress_photos ORDER BY epochDay DESC, createdAt DESC, id DESC")
+    fun observeAll(): Flow<List<ProgressPhotoEntity>>
+
+    @Query("SELECT * FROM progress_photos ORDER BY epochDay DESC, createdAt DESC, id DESC")
+    suspend fun allOnce(): List<ProgressPhotoEntity>
+
+    @Query("SELECT * FROM progress_photos WHERE id = :id")
+    suspend fun byId(id: Long): ProgressPhotoEntity?
+
+    @Upsert
+    suspend fun upsert(photo: ProgressPhotoEntity): Long
+
+    @Query("DELETE FROM progress_photos WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM progress_photos")
     suspend fun clear()
 }

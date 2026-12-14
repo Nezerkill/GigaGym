@@ -42,9 +42,13 @@ object GoalFormLogic {
         "METERS" to setOf("METERS"),
         "e1rm" to setOf("KG"),
         "body_weight" to setOf("KG"),
+        "SHOULDERS" to setOf("CM"),
         "CHEST" to setOf("CM"),
         "WAIST" to setOf("CM"),
+        "HIPS" to setOf("CM"),
         "ARM" to setOf("CM"),
+        "THIGH" to setOf("CM"),
+        "CALF" to setOf("CM"),
         "distance" to setOf("KM", "METERS"),
         "duration" to setOf("MINUTES", "SECONDS"),
         "pace" to setOf("MINUTES_PER_KM"),
@@ -106,7 +110,7 @@ object GoalFormLogic {
         val allowed = when (criterion.type) {
             "EXERCISE_E1RM" -> criterion.metricKey == "e1rm" && criterion.unit == "KG"
             "BODY_WEIGHT" -> criterion.metricKey == "body_weight" && criterion.unit == "KG"
-            "BODY_MEASUREMENT" -> criterion.metricKey in setOf("CHEST", "WAIST", "ARM") && criterion.unit == "CM"
+            "BODY_MEASUREMENT" -> criterion.metricKey in ru.gigagym.app.data.model.BodyMeasurementType.codes && criterion.unit == "CM"
             "CARDIO" -> criterion.metricKey in setOf("distance", "duration", "pace")
             "MANUAL_TEST" -> criterion.metricKey in setOf("count", "value")
             else -> false

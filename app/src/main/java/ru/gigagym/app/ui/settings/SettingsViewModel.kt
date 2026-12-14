@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.gigagym.app.data.backup.AutoBackupManager
+import ru.gigagym.app.data.backup.AutoBackupOutcome
 import ru.gigagym.app.data.backup.BackupManager
 import ru.gigagym.app.data.health.HealthAvailability
 import ru.gigagym.app.data.health.HealthConnectExporter
@@ -54,6 +56,7 @@ class SettingsViewModel(
     private val goalReminders: GoalReminderScheduler? = null,
     private val restTimer: RestTimer? = null,
     private val workoutNotifier: WorkoutStatusNotifier? = null,
+    private val autoBackup: AutoBackupManager? = null,
 ) : ViewModel() {
 
     private val contentResolver = context.applicationContext.contentResolver
@@ -154,10 +157,55 @@ class SettingsViewModel(
         settings.update { it.copy(healthAutoExport = value) }
 
     fun setNutritionKcalTarget(value: Int) =
-        settings.update { it.copy(nutritionKcalTarget = value.coerceIn(800, 6000)) }
+        settings.update { it.copy(nutritionKcalTarget = value.coerceIn(800, 10_000)) }
 
     fun setNutritionProteinTarget(value: Int) =
-        settings.update { it.copy(nutritionProteinTarget = value.coerceIn(20, 400)) }
+        settings.update { it.copy(nutritionProteinTarget = value.coerceIn(20, 500)) }
+
+    fun setNutritionFatTarget(value: Int) =
+        settings.update { it.copy(nutritionFatTarget = value.coerceIn(15, 300)) }
+
+    fun setNutritionCarbsTarget(value: Int) =
+        settings.update { it.copy(nutritionCarbsTarget = value.coerceIn(20, 1_000)) }
+
+    // ---------------------------------------------------------- автобэкап в SAF
+
+    fun setAutoBackupFolder(uri: Uri) {
+        val manager = autoBackup ?: return
+        val persisted = manager.setFolder(uri)
+        _messages.tryEmit(
+            if (persisted) "Папка автобэкапа выбрана"
+            else "Папка выбрана, но система ограничила постоянный доступ",
+        )
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        autoBackup?.setEnabled(enabled)
+    }
+
+    fun setAutoBackupIntervalDays(days: Int) {
+        autoBackup?.setIntervalDays(days)
+    }
+
+    fun setAutoBackupKeepCount(count: Int) {
+        autoBackup?.setKeepCount(count)
+    }
+
+    fun runAutoBackupNow() = viewModelScope.launch {
+        val manager = autoBackup ?: return@launch
+        if (_busy.value) return@launch
+        _busy.value = true
+        when (val outcome = manager.runNow()) {
+            is AutoBackupOutcome.Success -> {
+                val extra = if (outcome.pruned > 0) " (удалено старых: ${outcome.pruned})" else ""
+                _messages.emit("Автобэкап сохранён: ${outcome.fileName}$extra")
+            }
+            is AutoBackupOutcome.Failure -> {
+                _messages.emit(outcome.message)
+            }
+        }
+        _busy.value = false
+    }
 
     /** Читает сон/шаги/пульс, подтягивает вес и публикует оценку готовности. */
     fun importHealth() {

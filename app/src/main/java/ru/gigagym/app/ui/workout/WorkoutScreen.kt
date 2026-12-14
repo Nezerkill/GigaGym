@@ -2,6 +2,7 @@ package ru.gigagym.app.ui.workout
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -28,11 +29,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -53,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -285,7 +290,9 @@ fun WorkoutScreen(
                     }
                 }
 
-                items(state.items, key = { it.sessionExerciseId }) { item ->
+                itemsIndexed(state.items, key = { _, it -> it.sessionExerciseId }) { index, item ->
+                    val canMoveUp = index > 0
+                    val canMoveDown = index < state.items.lastIndex
                     if (item.isSkipped) {
                         SkippedExerciseCard(
                             item = item,
@@ -295,6 +302,10 @@ fun WorkoutScreen(
                     } else {
                         WorkoutExerciseCard(
                             item = item,
+                            canMoveUp = canMoveUp,
+                            canMoveDown = canMoveDown,
+                            onMoveUp = { viewModel.moveExercise(item.sessionExerciseId, -1) },
+                            onMoveDown = { viewModel.moveExercise(item.sessionExerciseId, 1) },
                             painToday = painState.today[item.exercise.id].orEmpty(),
                             painWarning = painState.warnings[item.exercise.id],
                             onTogglePain = { zone -> viewModel.togglePain(item.exercise.id, zone) },
@@ -718,9 +729,14 @@ private fun SkippedExerciseCard(
     }
 }
 
+
 @Composable
 private fun WorkoutExerciseCard(
     item: WorkoutItemUi,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     painToday: Set<PainZone>,
     painWarning: PainZone?,
     onTogglePain: (PainZone) -> Unit,
@@ -818,6 +834,32 @@ private fun WorkoutExerciseCard(
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 CheckMarkInline(complete)
+                if (canMoveUp || canMoveDown) {
+                    Row {
+                        IconButton(
+                            onClick = onMoveUp,
+                            enabled = canMoveUp,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "Поднять упражнение выше",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onMoveDown,
+                            enabled = canMoveDown,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Опустить упражнение ниже",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -956,6 +998,13 @@ private fun WorkoutExerciseCard(
                         label = { Text("Расстояние, м") },
                     )
                 }
+            }
+            if (timed && !distanceMode) {
+                TimedSetStopwatch(
+                    targetMinSec = item.repMin,
+                    targetMaxSec = item.repMax,
+                    onApplySeconds = { measured -> reps = measured },
+                )
             }
             if (showWeight && item.exercise.equipment == Equipment.BARBELL) {
                 TextButton(
@@ -1191,6 +1240,93 @@ private fun WorkoutExerciseCard(
             },
             onDismiss = { confirmRemove = false },
         )
+    }
+}
+
+/**
+ * Изолированный секундомер подхода для упражнений на время (планка, вис, переноска).
+ * Тикает на монотонном времени и не рекомпозит остальной экран тренировки.
+ */
+@Composable
+private fun TimedSetStopwatch(
+    targetMinSec: Int,
+    targetMaxSec: Int,
+    onApplySeconds: (Int) -> Unit,
+) {
+    var running by rememberSaveable { mutableStateOf(false) }
+    var accumulatedMs by rememberSaveable { mutableLongStateOf(0L) }
+    var startedElapsedMs by rememberSaveable { mutableLongStateOf(0L) }
+    var displaySec by remember { mutableIntStateOf((accumulatedMs / 1000L).toInt()) }
+
+    LaunchedEffect(running, startedElapsedMs, accumulatedMs) {
+        if (!running) {
+            displaySec = (accumulatedMs / 1000L).toInt()
+            return@LaunchedEffect
+        }
+        while (running) {
+            val totalMs = accumulatedMs + (SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L)
+            displaySec = (totalMs / 1000L).toInt()
+            kotlinx.coroutines.delay(200L)
+        }
+    }
+
+    val reachedTarget = displaySec >= targetMinSec && targetMinSec > 0
+    Spacer(Modifier.height(6.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (reachedTarget) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                RoundedCornerShape(12.dp),
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                Dates.duration(displaySec),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (reachedTarget) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                if (reachedTarget) "Цель достигнута ($targetMinSec–$targetMaxSec с)"
+                else "Секундомер · цель $targetMinSec–$targetMaxSec с",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (reachedTarget) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(
+            onClick = {
+                if (running) {
+                    val totalMs = accumulatedMs + (SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L)
+                    accumulatedMs = totalMs
+                    running = false
+                    val sec = (totalMs / 1000L).toInt()
+                    displaySec = sec
+                    if (sec > 0) onApplySeconds(sec)
+                } else {
+                    startedElapsedMs = SystemClock.elapsedRealtime()
+                    running = true
+                }
+            },
+        ) {
+            Text(if (running) "Стоп" else if (displaySec > 0) "Дальше" else "Старт")
+        }
+        if (displaySec > 0 && !running) {
+            TextButton(
+                onClick = {
+                    accumulatedMs = 0L
+                    displaySec = 0
+                },
+            ) {
+                Text("Сброс")
+            }
+        }
     }
 }
 

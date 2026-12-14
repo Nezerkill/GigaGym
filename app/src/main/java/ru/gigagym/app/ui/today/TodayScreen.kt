@@ -12,7 +12,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -207,6 +209,7 @@ fun TodayScreen(
                 MuscleCard(
                     side = bodySide,
                     selected = selectedGroup,
+                    muscleSets7d = state.muscleSetsLast7Days,
                     onSideChange = { newSide ->
                         bodySide = newSide
                         if (selectedGroup != null && selectedGroup !in MuscleBodyPaths.groups(newSide)) {
@@ -440,18 +443,29 @@ fun TodayScreen(
 private fun MuscleCard(
     side: BodySide,
     selected: MuscleGroup?,
+    muscleSets7d: Map<MuscleGroup, Int>,
     onSideChange: (BodySide) -> Unit,
     onSelect: (MuscleGroup) -> Unit,
 ) {
+    var heatmapMode by remember { mutableStateOf(false) }
     AppCard {
         Text("Мышцы", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Нажми на группу, чтобы увидеть упражнения",
+            if (heatmapMode) {
+                "Рабочие подходы за последние 7 дней: чем насыщеннее цвет, тем выше нагрузка"
+            } else {
+                "Нажми на группу, чтобы увидеть упражнения"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             FilterChip(
                 selected = side == BodySide.FRONT,
                 onClick = { onSideChange(BodySide.FRONT) },
@@ -462,14 +476,33 @@ private fun MuscleCard(
                 onClick = { onSideChange(BodySide.BACK) },
                 label = { Text("Сзади") },
             )
+            FilterChip(
+                selected = heatmapMode,
+                onClick = { heatmapMode = !heatmapMode },
+                label = { Text("Нагрузка 7 дн.") },
+            )
         }
         MuscleBodyDiagram(
             selected = selected,
             side = side,
             onSelect = onSelect,
+            heatmapSets = if (heatmapMode) muscleSets7d else null,
         )
+        val caption = when {
+            heatmapMode && selected != null -> {
+                val sets = muscleSets7d[selected] ?: 0
+                "${selected.label}: ${sets.plural(Plurals.sets)} за 7 дней"
+            }
+            heatmapMode -> {
+                val total = muscleSets7d.values.sum()
+                if (total > 0) "Всего за 7 дней: ${total.plural(Plurals.sets)}"
+                else "За последние 7 дней завершённых тренировок не было"
+            }
+            selected != null -> "Выбрано: ${selected.label}"
+            else -> "Нажми на мышцу или выбери группу ниже"
+        }
         Text(
-            text = selected?.let { "Выбрано: ${it.label}" } ?: "Нажми на мышцу или выбери группу ниже",
+            text = caption,
             style = MaterialTheme.typography.labelLarge,
             color = if (selected != null) {
                 MaterialTheme.colorScheme.primary

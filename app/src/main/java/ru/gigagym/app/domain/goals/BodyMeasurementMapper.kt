@@ -1,10 +1,11 @@
 package ru.gigagym.app.domain.goals
 
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
+import ru.gigagym.app.data.model.BodyMeasurementType
 
 /** Converts one measurement type into its own chronological criterion series. */
 object BodyMeasurementMapper {
-    private val supportedTypes = setOf("CHEST", "WAIST", "ARM")
+    private val supportedTypes = BodyMeasurementType.codes
 
     fun toObservations(
         measurements: List<BodyMeasurementEntity>,

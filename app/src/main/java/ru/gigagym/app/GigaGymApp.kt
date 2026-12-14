@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import ru.gigagym.app.data.backup.AutoBackupManager
 import ru.gigagym.app.data.backup.BackupManager
 import ru.gigagym.app.data.db.AppDatabase
 import ru.gigagym.app.data.health.HealthConnectExporter
@@ -54,6 +55,7 @@ class AppContainer(context: Context) {
         },
         catalogLock = repository.seedMutex,
     )
+    val autoBackup = AutoBackupManager(context, settings, backup)
     val health = HealthConnectExporter(context, repository)
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -78,6 +80,7 @@ class AppContainer(context: Context) {
     )
 
     init {
+        autoBackup.syncSchedule()
         scope.launch { updates.checkInBackground() }
         scope.launch {
             repository.ensureCatalogSeeded()
