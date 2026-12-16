@@ -1286,7 +1286,7 @@ private fun TimedSetStopwatch(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                Dates.duration(displaySec),
+                Dates.seconds(displaySec),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (reachedTarget) MaterialTheme.colorScheme.onPrimaryContainer

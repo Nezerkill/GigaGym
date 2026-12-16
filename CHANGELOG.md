@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.11.1] - 2026-12-16
+
+### Исправлено
+- Секундомер подхода для упражнений на время (`TimedSetStopwatch`, например
+  «Планка» и «Вис на турнике») теперь отображает секунды (`54 с`, после минуты
+  — `1:05`) через `Dates.seconds(...)` вместо ошибочного `Dates.duration(...)`,
+  который показывал минуты (`54 мин`).
+
+### Проверки
+- `./gradlew --no-daemon --no-parallel -Pksp.incremental=false testDebugUnitTest
+  assembleDebug lintDebug :app:assembleRelease` — BUILD SUCCESSFUL: 363 теста
+  в 56 классах, 0 пропущенных, 0 падений; lint — 0 ошибок; debug- и
+  release-APK собраны, release подписан локальным debug-keystore
+  (`apksigner verify`), `versionCode 21`, `versionName 1.11.1`.
+
 ## [1.11.0] - 2026-12-14
 
 ### Добавлено
