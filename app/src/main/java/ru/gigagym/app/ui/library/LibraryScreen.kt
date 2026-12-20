@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +41,7 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.media.previewPhoto
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.seed.ExerciseAliases
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.EmptyState
@@ -163,6 +165,7 @@ fun LibraryScreen(
                     items(state.exercises, key = { it.id }) { exercise ->
                         ExerciseCard(
                             exercise = exercise,
+                            query = state.query,
                             onClick = { onOpenExercise(exercise.id) },
                             onRestore = if (exercise.isArchived) {
                                 { viewModel.restore(exercise.id) }
@@ -180,6 +183,7 @@ fun LibraryScreen(
 @Composable
 private fun ExerciseCard(
     exercise: ExerciseEntity,
+    query: String = "",
     onClick: () -> Unit,
     onRestore: (() -> Unit)? = null,
 ) {
@@ -216,6 +220,25 @@ private fun ExerciseCard(
                             )
                         }
                     }
+                }
+                val aliasSubtitle = remember(exercise.name, query) {
+                    ExerciseAliases.subtitle(exercise.name, query)
+                }
+                val aliasMatched = remember(exercise.name, query) {
+                    ExerciseAliases.matchedAlias(exercise.name, query) != null
+                }
+                if (aliasSubtitle != null) {
+                    Text(
+                        "Также: $aliasSubtitle",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (aliasMatched) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Text(
                     "${exercise.muscleGroup.label} · ${exercise.equipment.label}",

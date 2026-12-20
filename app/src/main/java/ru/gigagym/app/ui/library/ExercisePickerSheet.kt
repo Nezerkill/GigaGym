@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
+import ru.gigagym.app.data.seed.ExerciseAliases
 import ru.gigagym.app.domain.format
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,7 +58,7 @@ fun ExercisePickerSheet(
             !exercise.isArchived &&
                 (muscle == null || exercise.muscleGroup == muscle) &&
                 (equipment == null || exercise.equipment == equipment) &&
-                (query.isBlank() || exercise.name.contains(query, ignoreCase = true))
+                ExerciseAliases.matches(exercise.name, query)
         }
     }
 
@@ -169,6 +170,25 @@ fun ExercisePickerSheet(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val aliasSubtitle = remember(exercise.name, query) {
+                                    ExerciseAliases.subtitle(exercise.name, query)
+                                }
+                                val aliasMatched = remember(exercise.name, query) {
+                                    ExerciseAliases.matchedAlias(exercise.name, query) != null
+                                }
+                                if (aliasSubtitle != null) {
+                                    Text(
+                                        "Также: $aliasSubtitle",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (aliasMatched) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Text(
                                     "${exercise.muscleGroup.label} · ${exercise.equipment.label}" +
                                         " · шаг ${exercise.weightStepKg.format()} кг",

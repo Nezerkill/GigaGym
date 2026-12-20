@@ -15,6 +15,7 @@ import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.repo.GymRepository
+import ru.gigagym.app.data.seed.ExerciseAliases
 
 @Immutable
 data class LibraryUiState(
@@ -43,7 +44,7 @@ internal fun filterExercises(
     exercise.isArchived == showArchived &&
         (muscle == null || exercise.muscleGroup == muscle) &&
         (equipment == null || exercise.equipment == equipment) &&
-        (query.isBlank() || exercise.name.contains(query, ignoreCase = true))
+        ExerciseAliases.matches(exercise.name, query)
 }
 
 class LibraryViewModel(private val repository: GymRepository) : ViewModel() {

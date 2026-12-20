@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.gigagym.app.data.media.machinePhoto
 import ru.gigagym.app.data.media.techniquePhoto
 import ru.gigagym.app.data.model.Equipment
+import ru.gigagym.app.data.seed.ExerciseAliases
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.EmptyState
@@ -189,6 +190,19 @@ fun ExerciseDetailScreen(
                             "Гриф: ${(exercise.barWeightKg ?: 20.0).format()} кг",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val aliases = remember(exercise.name) { ExerciseAliases.aliasesOf(exercise.name) }
+                    if (aliases.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Другие названия",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            aliases.joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                     if (exercise.isCustom) {

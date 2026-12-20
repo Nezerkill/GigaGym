@@ -16,6 +16,7 @@ import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
+import ru.gigagym.app.data.seed.ExerciseAliases
 import ru.gigagym.app.domain.ExerciseRecord
 import ru.gigagym.app.domain.Metrics
 import ru.gigagym.app.domain.format
@@ -222,9 +223,9 @@ class HistoryViewModel(
                 val names = session.sets
                     .mapNotNull { exerciseById[it.exerciseId]?.name }
                     .distinct()
-                    .toTypedArray()
                 val byQuery = query.isEmpty() ||
-                    matchesSearch(query, session.session.title, *names)
+                    matchesSearch(query, session.session.title) ||
+                    names.any { ExerciseAliases.matches(it, query) }
                 byExercise && byQuery
             }
             .sortedByDescending { it.first.session.startedAt }
