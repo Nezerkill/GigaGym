@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.R
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
@@ -155,11 +156,13 @@ fun HistoryScreen(
                                 text = "Под этот поиск и фильтр тренировок нет. Попробуй другое упражнение.",
                                 actionText = "Сбросить фильтры",
                                 onAction = viewModel::clearFilters,
+                                iconRes = R.drawable.ic_nav_history,
                             )
                         } else {
                             EmptyState(
                                 title = "Пока пусто",
                                 text = "Завершённых тренировок нет. Начни тренировку с главного экрана.",
+                                iconRes = R.drawable.ic_nav_history,
                             )
                         }
                     }
@@ -203,6 +206,7 @@ fun HistoryScreen(
                         EmptyState(
                             title = "Пока пусто",
                             text = "В этот день завершённых тренировок нет. Выбери другой день в календаре.",
+                            iconRes = R.drawable.ic_nav_history,
                         )
                     }
                 } else {

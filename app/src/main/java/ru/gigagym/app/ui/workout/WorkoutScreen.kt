@@ -8,6 +8,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -217,7 +219,7 @@ fun WorkoutScreen(
                     )
                     Text(
                         "${Dates.elapsed(elapsedSec)} · ${state.totalWorkingSets}/${state.plannedSets.plural(Plurals.sets)}",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -773,6 +775,8 @@ private fun WorkoutExerciseCard(
         mutableStateOf(item.workingSets.lastOrNull()?.distanceMeters != null)
     }
     var rir by rememberSaveable(item.sessionExerciseId, workingCount) { mutableStateOf<RirLevel?>(null) }
+    var showPainChips by rememberSaveable(item.sessionExerciseId) { mutableStateOf(false) }
+    val painExpanded = showPainChips || painToday.isNotEmpty() || painWarning != null
     var editWeight by remember { mutableStateOf(false) }
     var editReps by remember { mutableStateOf(false) }
     var showPlates by remember { mutableStateOf(false) }
@@ -863,23 +867,70 @@ private fun WorkoutExerciseCard(
             }
         }
 
+        Spacer(Modifier.height(6.dp))
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PainZone.entries.forEach { zone ->
-                FilterChip(
-                    selected = zone in painToday,
-                    onClick = { onTogglePain(zone) },
-                    label = { Text(zone.label) },
+            Surface(
+                onClick = { showPainChips = !painExpanded },
+                shape = RoundedCornerShape(8.dp),
+                color = if (painToday.isNotEmpty() || painWarning != null) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            ) {
+                Text(
+                    text = if (painToday.isNotEmpty()) {
+                        "Дискомфорт: ${painToday.joinToString(", ") { it.label }}"
+                    } else {
+                        "Отметить дискомфорт"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (painToday.isNotEmpty() || painWarning != null) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
+            }
+            Text(
+                text = item.note.ifBlank { "Заметка" },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clickable { onEditNote(item) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            )
+        }
+        AnimatedVisibility(visible = painExpanded) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PainZone.entries.forEach { zone ->
+                    FilterChip(
+                        selected = zone in painToday,
+                        onClick = { onTogglePain(zone) },
+                        label = { Text(zone.label) },
+                    )
+                }
             }
         }
         painWarning?.let { zone ->
+            Spacer(Modifier.height(4.dp))
             Text(
-                "${zone.label} отмечено 2 тренировки подряд — снизь вес на шаг или замени упражнение",
+                "${zone.label} отмечено 2 тренировки подряд: снизь вес на шаг или замени упражнение",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -905,16 +956,6 @@ private fun WorkoutExerciseCard(
                 )
             }
         }
-
-        Text(
-            text = item.note.ifBlank { "Добавить заметку к упражнению" },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onEditNote(item) }
-                .padding(top = 6.dp),
-        )
 
         if (item.sets.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -1022,22 +1063,33 @@ private fun WorkoutExerciseCard(
             ) {
                 RirLevel.entries.forEach { level ->
                     val selected = rir == level
-                    TextButton(
+                    Surface(
                         onClick = { rir = if (selected) null else level },
-                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp),
                     ) {
-                        Text(
-                            level.label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                        )
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(
+                                level.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(10.dp))
             BigButton(
                 text = if (done == 0) "Записать подход" else "Записать подход ${done + 1}",
                 onClick = {
@@ -1060,7 +1112,13 @@ private fun WorkoutExerciseCard(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (WarmupCalculator.needsWarmup(
                         item.exercise.equipment,
                         item.exercise.muscleGroup,
@@ -1077,21 +1135,17 @@ private fun WorkoutExerciseCard(
                 TextButton(onClick = onOpenDetail) {
                     Text("Как делать", style = MaterialTheme.typography.bodySmall)
                 }
-                Spacer(Modifier.weight(1f))
+                if (item.sets.isEmpty()) {
+                    TextButton(onClick = onSkip) {
+                        Text("Пропустить", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 TextButton(onClick = { confirmRemove = true }) {
                     Text(
                         "Убрать",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            }
-            if (item.sets.isEmpty()) {
-                TextButton(
-                    onClick = onSkip,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    Text("Пропустить упражнение", style = MaterialTheme.typography.bodySmall)
                 }
             }
         } else {
@@ -1287,7 +1341,7 @@ private fun TimedSetStopwatch(
         Column(Modifier.weight(1f)) {
             Text(
                 Dates.seconds(displaySec),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.SemiBold,
                 color = if (reachedTarget) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.onSurface,
@@ -1347,39 +1401,66 @@ private fun CompactStepper(
     Row(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
-            .heightIn(min = 56.dp),
+            .padding(4.dp)
+            .heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onMinus, modifier = Modifier.size(48.dp)) {
-            Text("−", style = MaterialTheme.typography.titleLarge)
+        Surface(
+            onClick = onMinus,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .width(14.dp)
+                        .height(2.dp)
+                        .background(MaterialTheme.colorScheme.onSurface, RoundedCornerShape(1.dp)),
+                )
+            }
         }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 56.dp),
+                .clickableNoRipple(onClick)
+                .heightIn(min = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 label,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                modifier = Modifier.clickableNoRipple(onClick),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Text(
                     unit,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 3.dp, bottom = 3.dp),
+                    modifier = Modifier.padding(start = 3.dp, bottom = 2.dp),
                 )
             }
         }
-        IconButton(onClick = onPlus, modifier = Modifier.size(48.dp)) {
-            Text("+", style = MaterialTheme.typography.titleLarge)
+        Surface(
+            onClick = onPlus,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "Увеличить $label",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

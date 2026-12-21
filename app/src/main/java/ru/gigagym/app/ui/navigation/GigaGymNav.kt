@@ -3,18 +3,18 @@ package ru.gigagym.app.ui.navigation
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -35,6 +38,7 @@ import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import ru.gigagym.app.AppContainer
+import ru.gigagym.app.R
 import ru.gigagym.app.ui.appViewModelFactory
 import ru.gigagym.app.ui.history.HistoryScreen
 import ru.gigagym.app.ui.history.HistoryViewModel
@@ -95,15 +99,23 @@ private data class Tab(
     val pattern: String,
     val target: String,
     val label: String,
-    val icon: ImageVector,
+    val iconRes: Int? = null,
+    val iconSelected: ImageVector? = null,
+    val iconUnselected: ImageVector? = null,
 )
 
 private val tabs = listOf(
-    Tab(Routes.TODAY, Routes.TODAY, "Сегодня", Icons.Filled.Home),
-    Tab(Routes.HISTORY, Routes.history(), "История", Icons.Filled.DateRange),
-    Tab(Routes.NUTRITION, Routes.NUTRITION, "Питание", Icons.Filled.Favorite),
-    Tab(Routes.PROGRESS, Routes.PROGRESS, "Прогресс", Icons.Filled.Star),
-    Tab(Routes.SETTINGS, Routes.SETTINGS, "Настройки", Icons.Filled.Settings),
+    Tab(Routes.TODAY, Routes.TODAY, "Сегодня", iconRes = R.drawable.ic_dumbbell),
+    Tab(Routes.HISTORY, Routes.history(), "История", iconRes = R.drawable.ic_nav_history),
+    Tab(Routes.NUTRITION, Routes.NUTRITION, "Питание", iconRes = R.drawable.ic_nav_nutrition),
+    Tab(Routes.PROGRESS, Routes.PROGRESS, "Прогресс", iconRes = R.drawable.ic_nav_progress),
+    Tab(
+        Routes.SETTINGS,
+        Routes.SETTINGS,
+        "Настройки",
+        iconSelected = Icons.Filled.Settings,
+        iconUnselected = Icons.Outlined.Settings,
+    ),
 )
 
 @Composable
@@ -183,14 +195,52 @@ fun GigaGymNav(
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
             if (showTabs) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentRoute == tab.pattern,
-                            onClick = { navigateTab(tab.target) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                        )
+                Column {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 0.dp,
+                    ) {
+                        tabs.forEach { tab ->
+                            val selected = currentRoute == tab.pattern
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTab(tab.target) },
+                                icon = {
+                                    when {
+                                        tab.iconRes != null -> Icon(
+                                            painter = painterResource(tab.iconRes),
+                                            contentDescription = null,
+                                        )
+                                        selected && tab.iconSelected != null -> Icon(
+                                            imageVector = tab.iconSelected,
+                                            contentDescription = null,
+                                        )
+                                        tab.iconUnselected != null -> Icon(
+                                            imageVector = tab.iconUnselected,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        maxLines = 1,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
                     }
                 }
             }

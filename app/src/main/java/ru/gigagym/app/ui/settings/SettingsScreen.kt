@@ -66,6 +66,7 @@ import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
+import ru.gigagym.app.ui.components.DividerLine
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
@@ -384,25 +385,29 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
             item {
                 AppCard {
                     Text(
-                        "JSON — полный бэкап: упражнения и фото, расписание, история, вес тела и кардио. " +
-                            "CSV — только история подходов для таблиц.",
+                        "JSON: полный бэкап (упражнения, фото, расписание, история, вес тела и кардио). " +
+                            "CSV: таблица истории подходов.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(12.dp))
-                    BigButton(
-                        text = "Экспорт JSON",
-                        onClick = { exportJson.launch(viewModel.jsonFileName()) },
-                        enabled = !busy,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    QuietButton(
-                        text = "Экспорт CSV",
-                        onClick = { exportCsv.launch(viewModel.csvFileName()) },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BigButton(
+                            text = "Экспорт JSON",
+                            onClick = { exportJson.launch(viewModel.jsonFileName()) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuietButton(
+                            text = "Экспорт CSV",
+                            onClick = { exportCsv.launch(viewModel.csvFileName()) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     QuietButton(
                         text = "Импорт JSON",
@@ -429,6 +434,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
+                    Spacer(Modifier.height(14.dp))
+                    DividerLine()
                     Spacer(Modifier.height(14.dp))
                     Text("Автобэкап в папку (офлайн)", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
@@ -473,15 +480,22 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         value = state.autoBackupKeepCount.toString(),
                         onClick = { editAutoBackupKeep = true },
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextAction(
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        QuietButton(
                             text = if (folderSelected) "Сменить папку" else "Выбрать папку",
                             onClick = { pickAutoBackupFolder.launch(null) },
+                            modifier = Modifier.weight(1f),
                         )
                         if (folderSelected) {
-                            TextAction(
+                            BigButton(
                                 text = "Сделать сейчас",
                                 onClick = viewModel::runAutoBackupNow,
+                                tonal = true,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -489,6 +503,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         val lastDate = java.time.Instant.ofEpochMilli(state.autoBackupLastEpochMillis)
                             .atZone(java.time.ZoneId.systemDefault())
                             .toLocalDate()
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             "Последний автобэкап: ${ru.gigagym.app.util.Dates.shortWithYear(lastDate)}",
                             style = MaterialTheme.typography.bodySmall,
@@ -496,20 +511,24 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         )
                     }
                     if (state.autoBackupLastError.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             state.autoBackupLastError,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(16.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(14.dp))
                     QuietButton(
                         text = "Удалить все данные",
                         onClick = { resetStep = 1 },
                         enabled = !busy,
+                        destructive = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         "Удалит дневник, историю, цели, метрики и свои упражнения. " +
                             "Встроенный каталог и стартовая программа восстановятся автоматически.",

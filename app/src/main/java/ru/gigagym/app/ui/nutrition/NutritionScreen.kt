@@ -8,9 +8,12 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,8 +23,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,19 +38,24 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,7 +72,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.scale
 import androidx.lifecycle.Lifecycle
@@ -72,6 +86,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.gigagym.app.R
 import ru.gigagym.app.data.db.entity.FoodProductEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.domain.NutritionGoalMode
@@ -275,6 +290,7 @@ fun NutritionScreen(
                     EmptyState(
                         title = "Пока пусто",
                         text = "Отсканируй штрихкод, добавь блюдо вручную или оцени через Gemini.",
+                        iconRes = R.drawable.ic_nav_nutrition,
                     )
                 }
             } else {
@@ -430,15 +446,19 @@ private fun NutritionTotalsCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         LinearProgressIndicator(
             progress = { kcalProgress },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f),
+            gapSize = 0.dp,
+            drawStopIndicator = {},
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
                 .clip(RoundedCornerShape(3.dp)),
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -473,7 +493,7 @@ private fun MacroBar(
     modifier: Modifier = Modifier,
 ) {
     val progress = (value.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f)
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
@@ -486,6 +506,10 @@ private fun MacroBar(
         )
         LinearProgressIndicator(
             progress = { progress },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f),
+            gapSize = 0.dp,
+            drawStopIndicator = {},
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
@@ -494,7 +518,6 @@ private fun MacroBar(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NutritionQuickActionsCard(
     recentFoods: List<RecentFoodItem>,
@@ -506,20 +529,50 @@ private fun NutritionQuickActionsCard(
     onQuickAdd: (RecentFoodItem) -> Unit,
 ) {
     AppCard {
-        Text("Быстрое добавление", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
-        FlowRow(
+        Text("Добавить приём пищи", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            AssistChip(onClick = onBarcode, label = { Text("Штрихкод") })
-            AssistChip(onClick = onManual, label = { Text("Вручную") })
-            if (hasPreviousDayEntries) {
-                AssistChip(onClick = onCopyYesterday, label = { Text("Как вчера") })
+            FilledTonalButton(
+                onClick = onBarcode,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_barcode),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Штрихкод", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onManual,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Вручную", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (hasPreviousDayEntries) {
+            Spacer(Modifier.height(6.dp))
+            AssistChip(onClick = onCopyYesterday, label = { Text("Повторить вчерашний день") })
+        }
         if (recentFoods.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 "Частые блюда (в «${NutritionViewModel.mealName(meal).lowercase()}»):",
                 style = MaterialTheme.typography.bodySmall,
@@ -554,116 +607,160 @@ private fun NutritionAiCard(
     onCancel: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val showBody = expanded || description.isNotBlank() || photo != null || ai !is NutritionAiState.Idle
     AppCard {
-        Text("Оценка через Gemini", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Можно текстом, фото или фото с уточнением: «тарелка борща, ломтик хлеба».",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = description,
-            onValueChange = { onDescription(it.take(500)) },
-            placeholder = { Text("Что было в этот приём пищи?") },
-            minLines = 2,
-            maxLines = 4,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-        FlowRow(
-            itemVerticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !showBody },
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onPickPhoto) {
+            Column(Modifier.weight(1f)) {
+                Text("Оценка через Gemini", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (photo == null) "Добавить фото" else "Заменить фото",
-                    maxLines = 1,
-                    softWrap = false,
+                    "По тексту или фото блюда (опционально)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (photo != null) {
-                Image(
-                    bitmap = photo.asImageBitmap(),
-                    contentDescription = "Фото еды",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+            Icon(
+                imageVector = if (showBody) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (showBody) "Свернуть оценку через Gemini" else "Раскрыть оценку через Gemini",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AnimatedVisibility(visible = showBody) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { onDescription(it.take(500)) },
+                    placeholder = { Text("Например: тарелка борща, ломтик хлеба") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(onClick = onClearPhoto) {
-                    Text("Убрать", maxLines = 1, softWrap = false)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(onClick = onPickPhoto) {
+                        Text(
+                            if (photo == null) "Добавить фото" else "Заменить фото",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    if (photo != null) {
+                        Image(
+                            bitmap = photo.asImageBitmap(),
+                            contentDescription = "Фото еды",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                        )
+                        TextButton(onClick = onClearPhoto) {
+                            Text("Убрать", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    NutritionViewModel.meals.forEach { (code, label) ->
+                        val selected = meal == code
+                        Surface(
+                            onClick = { onMeal(code) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when (val current = ai) {
+                    NutritionAiState.Idle -> Unit
+                    NutritionAiState.Analyzing -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(18.dp))
+                        Text("Gemini оценивает…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    is NutritionAiState.Error -> {
+                        Text(
+                            current.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        TextAction("Открыть настройки", onClick = onOpenSettings)
+                    }
+                    is NutritionAiState.Ready -> {
+                        val total = current.items.sumOf { it.kcal }
+                        Text(
+                            "Оценка · $total ккал",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        current.items.forEach { item ->
+                            Text(
+                                "${item.name} · ${item.grams.roundToInt()} г · ${item.kcal} ккал",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "Б ${item.proteinG.format()} · Ж ${item.fatG.format()} · У ${item.carbsG.format()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onCancel) { Text("Отмена") }
+                            BigButton(
+                                text = "Добавить",
+                                onClick = onAdd,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                BigButton(
+                    text = "Оценить",
+                    onClick = onAnalyze,
+                    enabled = (description.isNotBlank() || photo != null) &&
+                        ai !is NutritionAiState.Analyzing,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            NutritionViewModel.meals.forEach { (code, label) ->
-                FilterChip(
-                    selected = meal == code,
-                    onClick = { onMeal(code) },
-                    label = { Text(label) },
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        when (val current = ai) {
-            NutritionAiState.Idle -> Unit
-            NutritionAiState.Analyzing -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircularProgressIndicator(Modifier.size(18.dp))
-                Text("Gemini оценивает…", style = MaterialTheme.typography.bodyMedium)
-            }
-            is NutritionAiState.Error -> {
-                Text(
-                    current.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                TextAction("Открыть настройки", onClick = onOpenSettings)
-            }
-            is NutritionAiState.Ready -> {
-                val total = current.items.sumOf { it.kcal }
-                Text(
-                    "Оценка · $total ккал",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                current.items.forEach { item ->
-                    Text(
-                        "${item.name} · ${item.grams.roundToInt()} г · ${item.kcal} ккал",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "Б ${item.proteinG.format()} · Ж ${item.fatG.format()} · У ${item.carbsG.format()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onCancel) { Text("Отмена") }
-                    BigButton(
-                        text = "Добавить",
-                        onClick = onAdd,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        BigButton(
-            text = "Оценить",
-            onClick = onAnalyze,
-            enabled = (description.isNotBlank() || photo != null) &&
-                ai !is NutritionAiState.Analyzing,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 

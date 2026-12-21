@@ -2,6 +2,7 @@ package ru.gigagym.app.ui.progress
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,9 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
@@ -31,20 +35,25 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.gigagym.app.R
 import ru.gigagym.app.data.backup.CARDIO_TYPES
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
@@ -77,6 +86,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+private enum class ProgressTab(val label: String) {
+    OVERVIEW("Обзор"),
+    BODY("Тело"),
+    LOAD("Нагрузка"),
+}
+
 @Composable
 fun ProgressScreen(
     viewModel: ProgressViewModel,
@@ -84,6 +99,7 @@ fun ProgressScreen(
     onOpenGoals: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var activeTab by rememberSaveable { mutableStateOf(ProgressTab.OVERVIEW) }
     var showWeightDialog by remember { mutableStateOf(false) }
     var weightToEdit by remember { mutableStateOf<BodyWeightEntity?>(null) }
     var measurementToEdit by remember { mutableStateOf<BodyMeasurementEntity?>(null) }
@@ -114,107 +130,188 @@ fun ProgressScreen(
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { OverviewCard(state) }
-
-            item { SectionTitle("Цели") }
-            item {
-                BigButton(
-                    text = "Мои цели",
-                    onClick = onOpenGoals,
+            item(key = "progress-tabs") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Filled.Star, contentDescription = null)
-                }
-            }
-
-            item { SectionTitle("Рекорды") }
-            if (state.records.isEmpty()) {
-                item {
-                    EmptyState(
-                        title = "Рекордов пока нет",
-                        text = "Заверши тренировку с рабочими подходами — здесь появятся личные рекорды.",
-                    )
-                }
-            } else {
-                items(shownRecords, key = { "record-${it.exerciseId}" }) { record -> RecordCard(record) }
-                if (state.records.size > 10) {
-                    item {
-                        TextAction(
-                            text = if (showAllRecords) "Свернуть" else "Показать все (${state.records.size})",
-                            onClick = { showAllRecords = !showAllRecords },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ProgressTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            Surface(
+                                onClick = { activeTab = tab },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        tab.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            item { SectionTitle("Вес тела") }
-            item {
-                BodyWeightCard(
-                    state = state,
-                    onAdd = { weightToEdit = null; showWeightDialog = true },
-                    onEdit = { weightToEdit = it; showWeightDialog = true },
-                    onDelete = { weightToDelete = it },
-                )
-            }
+            when (activeTab) {
+                ProgressTab.OVERVIEW -> {
+                    item(key = "overview") { OverviewCard(state) }
 
-            item { SectionTitle("Замеры тела") }
-            item {
-                BodyMeasurementCard(
-                    measurements = state.measurements,
-                    onAdd = { measurementToEdit = null; showMeasurementDialog = true },
-                    onEdit = { measurementToEdit = it; showMeasurementDialog = true },
-                    onDelete = { measurementToDelete = it },
-                )
-            }
+                    item(key = "goals-card") {
+                        AppCard(onClick = onOpenGoals) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_nav_progress),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Мои цели", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Силовые рубежи, контрольные тесты и сроки",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
 
-            item { SectionTitle("Фото прогресса") }
-            item {
-                ProgressPhotosCard(
-                    photos = state.progressPhotos,
-                    onAddPhoto = { uri, date, pose, note ->
-                        viewModel.addProgressPhoto(uri, date, pose, note)
-                    },
-                    onDeletePhoto = { photoToDelete = it },
-                )
-            }
-
-            item { SectionTitle("Питание") }
-            item { NutritionHistoryCard(state.nutritionHistory) }
-
-            item { SectionTitle("Объём по неделям") }
-            item { WeeklyVolumeCard(state) }
-
-            item { SectionTitle("Объём по группам мышц") }
-            item { MuscleGroupVolumeCard(state.muscleVolume) }
-
-            item { SectionTitle("Нагрузка и восстановление") }
-            item { TrainingLoadCard(state.trainingLoad) }
-
-            item { SectionTitle("Кардио") }
-            item {
-                BigButton(
-                    text = "Добавить кардио",
-                    onClick = { cardioToEdit = null; showCardioDialog = true },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
+                    item(key = "records-title") { SectionTitle("Рекорды") }
+                    if (state.records.isEmpty()) {
+                        item(key = "records-empty") {
+                            EmptyState(
+                                title = "Рекордов пока нет",
+                                text = "Заверши тренировку с рабочими подходами, и здесь появятся личные рекорды.",
+                                iconRes = R.drawable.ic_nav_progress,
+                            )
+                        }
+                    } else {
+                        items(shownRecords, key = { "record-${it.exerciseId}" }) { record -> RecordCard(record) }
+                        if (state.records.size > 10) {
+                            item(key = "records-more") {
+                                TextAction(
+                                    text = if (showAllRecords) "Свернуть" else "Показать все (${state.records.size})",
+                                    onClick = { showAllRecords = !showAllRecords },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-            if (state.cardio.isEmpty()) {
-                item {
-                    EmptyState(
-                        title = "Кардио пока нет",
-                        text = "Добавь пробежку, велосипед или дорожку — дистанция, время и пульс будут здесь.",
-                    )
+
+                ProgressTab.BODY -> {
+                    item(key = "weight-title") { SectionTitle("Вес тела") }
+                    item(key = "weight-card") {
+                        BodyWeightCard(
+                            state = state,
+                            onAdd = { weightToEdit = null; showWeightDialog = true },
+                            onEdit = { weightToEdit = it; showWeightDialog = true },
+                            onDelete = { weightToDelete = it },
+                        )
+                    }
+
+                    item(key = "meas-title") { SectionTitle("Замеры тела") }
+                    item(key = "meas-card") {
+                        BodyMeasurementCard(
+                            measurements = state.measurements,
+                            onAdd = { measurementToEdit = null; showMeasurementDialog = true },
+                            onEdit = { measurementToEdit = it; showMeasurementDialog = true },
+                            onDelete = { measurementToDelete = it },
+                        )
+                    }
+
+                    item(key = "photos-title") { SectionTitle("Фото прогресса") }
+                    item(key = "photos-card") {
+                        ProgressPhotosCard(
+                            photos = state.progressPhotos,
+                            onAddPhoto = { uri, date, pose, note ->
+                                viewModel.addProgressPhoto(uri, date, pose, note)
+                            },
+                            onDeletePhoto = { photoToDelete = it },
+                        )
+                    }
+
+                    item(key = "nutr-title") { SectionTitle("Питание") }
+                    item(key = "nutr-card") { NutritionHistoryCard(state.nutritionHistory) }
                 }
-            } else {
-                items(state.cardio, key = { "cardio-${it.id}" }) { log ->
-                    CardioCard(
-                        log = log,
-                        onEdit = { cardioToEdit = log; showCardioDialog = true },
-                        onDelete = { cardioToDelete = log },
-                    )
+
+                ProgressTab.LOAD -> {
+                    item(key = "vol-title") { SectionTitle("Объём по неделям") }
+                    item(key = "vol-card") { WeeklyVolumeCard(state) }
+
+                    item(key = "mvol-title") { SectionTitle("Объём по группам мышц") }
+                    item(key = "mvol-card") { MuscleGroupVolumeCard(state.muscleVolume) }
+
+                    item(key = "acwr-title") { SectionTitle("Нагрузка и восстановление") }
+                    item(key = "acwr-card") { TrainingLoadCard(state.trainingLoad) }
+
+                    item(key = "cardio-title") { SectionTitle("Кардио") }
+                    item(key = "cardio-add") {
+                        BigButton(
+                            text = "Добавить кардио",
+                            onClick = { cardioToEdit = null; showCardioDialog = true },
+                            tonal = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                        }
+                    }
+                    if (state.cardio.isEmpty()) {
+                        item(key = "cardio-empty") {
+                            EmptyState(
+                                title = "Кардио пока нет",
+                                text = "Добавь пробежку, велосипед или дорожку: дистанция, время и пульс появятся здесь.",
+                                iconRes = R.drawable.ic_cardio,
+                            )
+                        }
+                    } else {
+                        items(state.cardio, key = { "cardio-${it.id}" }) { log ->
+                            CardioCard(
+                                log = log,
+                                onEdit = { cardioToEdit = log; showCardioDialog = true },
+                                onDelete = { cardioToDelete = log },
+                            )
+                        }
+                    }
                 }
             }
         }

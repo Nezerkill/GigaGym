@@ -9,22 +9,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
@@ -85,26 +92,12 @@ fun LineChart(
     xLabels: List<String> = emptyList(),
 ) {
     if (points.size < 2) {
-        Box(modifier = modifier.fillMaxWidth().height(height)) {
-            Text(
-                "Нужно хотя бы две тренировки",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(8.dp),
-            )
-        }
+        ChartEmptyPlaceholder("Нужно хотя бы две записи для графика", modifier)
         return
     }
     val summary = remember(points) { chartSummary(points) }
     if (summary == null) {
-        Box(modifier = modifier.fillMaxWidth().height(height)) {
-            Text(
-                "Нет числовых значений для графика",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(8.dp),
-            )
-        }
+        ChartEmptyPlaceholder("Нет числовых значений для графика", modifier)
         return
     }
     val finitePairs = remember(points, markers, xLabels) {
@@ -116,14 +109,7 @@ fun LineChart(
         }
     }
     if (finitePairs.size < 2) {
-        Box(modifier = modifier.fillMaxWidth().height(height)) {
-            Text(
-                "Нет числовых значений для графика",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(8.dp),
-            )
-        }
+        ChartEmptyPlaceholder("Нет числовых значений для графика", modifier)
         return
     }
     val finitePoints = finitePairs.map { it.first }
@@ -145,14 +131,21 @@ fun LineChart(
     val (firstLabel, lastLabel) = edges
     selectedIndex?.takeIf { it in finitePoints.indices }?.let { idx ->
         val labelPrefix = finiteLabels.getOrNull(idx)?.takeIf { it.isNotBlank() }?.let { "$it: " }.orEmpty()
-        Text(
-            "$labelPrefix${formatShort(finitePoints[idx])}",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.padding(bottom = 6.dp),
+        ) {
+            Text(
+                "$labelPrefix${formatShort(finitePoints[idx])}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
     }
+    val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLow
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -179,41 +172,70 @@ fun LineChart(
             },
     ) {
         val stepX = size.width / (finitePoints.size - 1).toFloat()
+        val baselineY = size.height * 0.91f
         fun y(value: Float): Float {
             val normalized = (value - minValue) / range
-            return size.height - (normalized * (size.height * 0.82f) + size.height * 0.09f)
+            return size.height - (normalized * (size.height * 0.80f) + size.height * 0.10f)
         }
         // сетка
-        listOf(0.09f, 0.5f, 0.91f).forEach { fraction ->
+        listOf(0.10f, 0.5f, 0.91f).forEach { fraction ->
             drawLine(
-                color = gridColor,
+                color = gridColor.copy(alpha = 0.65f),
                 start = Offset(0f, size.height * fraction),
                 end = Offset(size.width, size.height * fraction),
                 strokeWidth = 1f,
             )
         }
-        selectedIndex?.takeIf { it in finitePoints.indices }?.let { idx ->
-            val x = idx * stepX
-            drawLine(
-                color = selectedLineColor.copy(alpha = 0.6f),
-                start = Offset(x, 0f),
-                end = Offset(x, size.height),
-                strokeWidth = 2f,
-            )
-        }
         val path = Path()
+        val fillPath = Path()
         finitePoints.forEachIndexed { index, value ->
             val x = index * stepX
             val point = Offset(x, y(value))
-            if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+            if (index == 0) {
+                path.moveTo(point.x, point.y)
+                fillPath.moveTo(point.x, baselineY)
+                fillPath.lineTo(point.x, point.y)
+            } else {
+                path.lineTo(point.x, point.y)
+                fillPath.lineTo(point.x, point.y)
+            }
         }
-        drawPath(path = path, color = lineColor, style = Stroke(width = 4f))
+        fillPath.lineTo(size.width, baselineY)
+        fillPath.close()
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(fillColor.copy(alpha = 0.24f), Color.Transparent),
+                startY = 0f,
+                endY = baselineY,
+            ),
+        )
+        selectedIndex?.takeIf { it in finitePoints.indices }?.let { idx ->
+            val x = idx * stepX
+            drawLine(
+                color = selectedLineColor.copy(alpha = 0.65f),
+                start = Offset(x, 0f),
+                end = Offset(x, baselineY),
+                strokeWidth = 2f,
+            )
+        }
+        drawPath(
+            path = path,
+            color = lineColor,
+            style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
         finitePoints.forEachIndexed { index, value ->
             val isSelected = selectedIndex == index
+            val center = Offset(index * stepX, y(value))
+            drawCircle(
+                color = surfaceBg,
+                radius = if (isSelected) 11f else 7f,
+                center = center,
+            )
             drawCircle(
                 color = if (isSelected) selectedLineColor else lineColor,
-                radius = if (isSelected) 8f else 5f,
-                center = Offset(index * stepX, y(value)),
+                radius = if (isSelected) 8f else 4.5f,
+                center = center,
             )
         }
         // Метки боли рисуются поверх линии, чтобы их было видно на любой точке.
@@ -268,14 +290,7 @@ fun BarChart(
     chartDescription: String? = null,
 ) {
     if (values.isEmpty() || values.all { it <= 0f }) {
-        Box(modifier = modifier.fillMaxWidth().height(height)) {
-            Text(
-                "Пока нет данных",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(8.dp),
-            )
-        }
+        ChartEmptyPlaceholder("Пока нет данных для графика", modifier)
         return
     }
     val maxValue = remember(values) { values.max().coerceAtLeast(1f) }
@@ -291,13 +306,19 @@ fun BarChart(
     }
     selectedIndex?.takeIf { it in values.indices }?.let { idx ->
         val labelPrefix = labels.getOrNull(idx)?.takeIf { it.isNotBlank() }?.let { "$it: " }.orEmpty()
-        Text(
-            "$labelPrefix${formatShort(values[idx])}",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.padding(bottom = 6.dp),
+        ) {
+            Text(
+                "$labelPrefix${formatShort(values[idx])}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
     }
     Canvas(
         modifier = modifier
@@ -358,6 +379,26 @@ fun BarChart(
                     softWrap = false,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ChartEmptyPlaceholder(message: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

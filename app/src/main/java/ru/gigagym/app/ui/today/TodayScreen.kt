@@ -11,6 +11,7 @@ import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,16 +25,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -47,10 +52,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import ru.gigagym.app.R
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.health.HealthSnapshot
 import ru.gigagym.app.data.reminder.NotificationChannels
@@ -201,29 +210,6 @@ fun TodayScreen(
                 )
             }
 
-            item {
-                NutritionTodayCard(nutrition = nutritionToday, onClick = onOpenNutrition)
-            }
-
-            item {
-                MuscleCard(
-                    side = bodySide,
-                    selected = selectedGroup,
-                    muscleSets7d = state.muscleSetsLast7Days,
-                    onSideChange = { newSide ->
-                        bodySide = newSide
-                        if (selectedGroup != null && selectedGroup !in MuscleBodyPaths.groups(newSide)) {
-                            selectedGroup = null
-                        }
-                    },
-                    onSelect = { selectedGroup = it },
-                )
-            }
-
-            healthSnapshot?.let { snapshot ->
-                item { ReadinessCard(snapshot) }
-            }
-
             if (state.showDeloadBanner) {
                 item {
                     AppCard(containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
@@ -235,7 +221,7 @@ fun TodayScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Прошло ${(state.deload?.weeksSinceLast ?: 6).plural(Plurals.weeks)}. Предлагаю неделю с весами " +
-                                "70–80 % и на один подход меньше — суставы и нервная система скажут спасибо.",
+                                "70–80 % и на один подход меньше: суставы и нервная система скажут спасибо.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
@@ -298,26 +284,36 @@ fun TodayScreen(
                                     state.templateName.orEmpty(),
                                     style = MaterialTheme.typography.headlineSmall,
                                 )
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     "${Dates.weekday(state.selectedDay)} · ${state.exercises.size.plural(Plurals.exercises)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    state.progressText,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    "подходов",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        state.progressText,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        "подходов",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
                         if (state.active == null) {
                             BigButton(
                                 text = "Начать тренировку",
@@ -335,18 +331,6 @@ fun TodayScreen(
                         }
                     }
                 }
-
-                item { SectionTitle("Упражнения") }
-
-                items(state.exercises, key = { it.itemId }) { item ->
-                    TodayExerciseRow(item) {
-                        if (activeId != null) {
-                            onResumeWorkout(activeId)
-                        } else {
-                            startWorkoutWithPermission(templateId)
-                        }
-                    }
-                }
             } else {
                 item {
                     AppCard {
@@ -359,36 +343,74 @@ fun TodayScreen(
                         val nearest = state.nearest
                         Text(
                             text = if (nearest != null) {
-                                "Ближайшая тренировка — ${Dates.relativeDay(nearest.date, state.date)}: ${nearest.name}"
+                                "Ближайшая тренировка (${Dates.relativeDay(nearest.date, state.date)}): ${nearest.name}"
                             } else {
                                 "В расписании пока нет тренировок."
                             },
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(16.dp))
-                        BigButton(
-                            text = "Тренироваться сегодня",
-                            onClick = {
-                                startWorkoutWithPermission(state.nearest?.templateId)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        QuietButton(
-                            text = "Расписание",
-                            onClick = onOpenSchedule,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BigButton(
+                                text = "Тренироваться",
+                                onClick = {
+                                    startWorkoutWithPermission(state.nearest?.templateId)
+                                },
+                                modifier = Modifier.weight(1.25f),
+                            )
+                            QuietButton(
+                                text = "Расписание",
+                                onClick = onOpenSchedule,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
+            }
+
+            item {
+                NutritionTodayCard(nutrition = nutritionToday, onClick = onOpenNutrition)
+            }
+
+            healthSnapshot?.let { snapshot ->
+                item { ReadinessCard(snapshot) }
+            }
+
+            if (state.isTrainingDay) {
+                item { SectionTitle("Упражнения") }
+
+                items(state.exercises, key = { it.itemId }) { item ->
+                    TodayExerciseRow(item) {
+                        if (activeId != null) {
+                            onResumeWorkout(activeId)
+                        } else {
+                            startWorkoutWithPermission(templateId)
+                        }
+                    }
+                }
+            }
+
+            item {
+                MuscleCard(
+                    side = bodySide,
+                    selected = selectedGroup,
+                    muscleSets7d = state.muscleSetsLast7Days,
+                    onSideChange = { newSide ->
+                        bodySide = newSide
+                        if (selectedGroup != null && selectedGroup !in MuscleBodyPaths.groups(newSide)) {
+                            selectedGroup = null
+                        }
+                    },
+                    onSelect = { selectedGroup = it },
+                )
             }
 
             if (state.plans.isEmpty() && state.active == null) {
                 item {
                     EmptyState(
                         title = "Расписание пустое",
-                        text = "Добавь дни тренировок и упражнения — приложение подскажет, что делать сегодня.",
+                        text = "Добавь дни тренировок и упражнения, и приложение подскажет план на сегодня.",
                         actionText = "Открыть расписание",
                         onAction = onOpenSchedule,
                     )
@@ -447,70 +469,84 @@ private fun MuscleCard(
     onSideChange: (BodySide) -> Unit,
     onSelect: (MuscleGroup) -> Unit,
 ) {
-    var heatmapMode by remember { mutableStateOf(false) }
-    AppCard {
-        Text("Мышцы", style = MaterialTheme.typography.titleLarge)
-        Text(
-            if (heatmapMode) {
-                "Рабочие подходы за последние 7 дней: чем насыщеннее цвет, тем выше нагрузка"
-            } else {
-                "Нажми на группу, чтобы увидеть упражнения"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = side == BodySide.FRONT,
-                onClick = { onSideChange(BodySide.FRONT) },
-                label = { Text("Спереди") },
-            )
-            FilterChip(
-                selected = side == BodySide.BACK,
-                onClick = { onSideChange(BodySide.BACK) },
-                label = { Text("Сзади") },
-            )
-            FilterChip(
-                selected = heatmapMode,
-                onClick = { heatmapMode = !heatmapMode },
-                label = { Text("Нагрузка 7 дн.") },
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var heatmapMode by rememberSaveable { mutableStateOf(true) }
+    val totalSets7d = muscleSets7d.values.sum()
+    AppCard(onClick = { expanded = !expanded }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Карта мышц", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (totalSets7d > 0) {
+                        "За 7 дней: ${totalSets7d.plural(Plurals.sets)} · справочник упражнений"
+                    } else {
+                        "Тепловая нагрузка за 7 дней и справочник мышц"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "Свернуть карту мышц" else "Раскрыть карту мышц",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        MuscleBodyDiagram(
-            selected = selected,
-            side = side,
-            onSelect = onSelect,
-            heatmapSets = if (heatmapMode) muscleSets7d else null,
-        )
-        val caption = when {
-            heatmapMode && selected != null -> {
-                val sets = muscleSets7d[selected] ?: 0
-                "${selected.label}: ${sets.plural(Plurals.sets)} за 7 дней"
+        AnimatedVisibility(visible = expanded) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = side == BodySide.FRONT,
+                        onClick = { onSideChange(BodySide.FRONT) },
+                        label = { Text("Спереди") },
+                    )
+                    FilterChip(
+                        selected = side == BodySide.BACK,
+                        onClick = { onSideChange(BodySide.BACK) },
+                        label = { Text("Сзади") },
+                    )
+                    FilterChip(
+                        selected = heatmapMode,
+                        onClick = { heatmapMode = !heatmapMode },
+                        label = { Text("Нагрузка 7 дн.") },
+                    )
+                }
+                MuscleBodyDiagram(
+                    selected = selected,
+                    side = side,
+                    onSelect = onSelect,
+                    heatmapSets = if (heatmapMode) muscleSets7d else null,
+                )
+                val caption = when {
+                    heatmapMode && selected != null -> {
+                        val sets = muscleSets7d[selected] ?: 0
+                        "${selected.label}: ${sets.plural(Plurals.sets)} за 7 дней"
+                    }
+                    heatmapMode -> {
+                        if (totalSets7d > 0) "Всего за 7 дней: ${totalSets7d.plural(Plurals.sets)}"
+                        else "За последние 7 дней завершённых тренировок не было"
+                    }
+                    selected != null -> "Выбрано: ${selected.label}"
+                    else -> "Нажми на мышцу или выбери группу ниже"
+                }
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
             }
-            heatmapMode -> {
-                val total = muscleSets7d.values.sum()
-                if (total > 0) "Всего за 7 дней: ${total.plural(Plurals.sets)}"
-                else "За последние 7 дней завершённых тренировок не было"
-            }
-            selected != null -> "Выбрано: ${selected.label}"
-            else -> "Нажми на мышцу или выбери группу ниже"
         }
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected != null) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
     }
 }
 
@@ -676,25 +712,57 @@ private fun playRestTone(context: Context) {
 /** Краткий прогресс по калориям и белку за сегодня со ссылкой на дневник. */
 @Composable
 private fun NutritionTodayCard(nutrition: NutritionToday, onClick: () -> Unit) {
+    val progress = (nutrition.kcal.toFloat() / nutrition.kcalTarget.coerceAtLeast(1)).coerceIn(0f, 1f)
     AppCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_nav_nutrition),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Питание сегодня", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "${nutrition.kcal} / ${nutrition.kcalTarget} ккал",
-                    style = MaterialTheme.typography.headlineSmall,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Питание",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${nutrition.kcal} / ${nutrition.kcalTarget} ккал",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp)),
                 )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Белок ${nutrition.proteinG.format()} / ${nutrition.proteinTarget} г",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                "Открыть",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
     }
 }
