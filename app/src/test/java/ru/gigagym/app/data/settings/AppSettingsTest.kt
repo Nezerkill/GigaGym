@@ -49,6 +49,29 @@ class AppSettingsTest {
     }
 
     @Test
+    fun `applyImported clamps autoFinishMinutes into valid bounds`() {
+        val settings = settings()
+
+        settings.applyImported(
+            SettingsState(
+                autoFinishEnabled = false,
+                autoFinishMinutes = 2,
+            ),
+        )
+        assertFalse(settings.current.autoFinishEnabled)
+        assertEquals(15, settings.current.autoFinishMinutes)
+
+        settings.applyImported(
+            SettingsState(
+                autoFinishEnabled = true,
+                autoFinishMinutes = 9999,
+            ),
+        )
+        assertEquals(true, settings.current.autoFinishEnabled)
+        assertEquals(720, settings.current.autoFinishMinutes)
+    }
+
+    @Test
     fun `concurrent updates do not lose increments`() {
         val settings = settings()
         val start = settings.current.defaultRestSeconds

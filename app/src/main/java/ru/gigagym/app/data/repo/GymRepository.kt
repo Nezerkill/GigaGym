@@ -57,6 +57,8 @@ class GymRepository(
     private val settings: AppSettings,
     /** Единая точка уведомления: виджет и другие слушатели обновляются после изменений. */
     private val onDataChanged: () -> Unit = {},
+    /** Колбэк активности тренировочной сессии (старт, подход, завершение) для автозавершения. */
+    private val onSessionActivity: () -> Unit = {},
 ) {
     private val exerciseDao = db.exerciseDao()
     private val templateDao = db.templateDao()
@@ -73,6 +75,10 @@ class GymRepository(
 
     private fun notifyChanged() {
         runCatching(onDataChanged)
+    }
+
+    private fun notifySessionActivity() {
+        runCatching(onSessionActivity)
     }
 
     val exercises: Flow<List<ExerciseEntity>> = exerciseDao.observeAll()
@@ -765,7 +771,10 @@ class GymRepository(
             }
             id
         }
-        if (created) notifyChanged()
+        if (created) {
+            notifyChanged()
+            notifySessionActivity()
+        }
         return sessionId
     }
 
@@ -905,6 +914,7 @@ class GymRepository(
             ),
         )
         notifyChanged()
+        notifySessionActivity()
         return id
     }
 
@@ -948,6 +958,7 @@ class GymRepository(
     suspend fun restoreSet(set: SetLogEntity): Long {
         val id = sessionDao.upsertSet(set.copy(id = 0))
         notifyChanged()
+        notifySessionActivity()
         return id
     }
 
@@ -955,7 +966,12 @@ class GymRepository(
      * Завершает тренировку. Если рабочих подходов нет, сессия удаляется и не
      * попадает в историю, счётчики и серию; возвращает false в этом случае.
      */
-    suspend fun finishSession(sessionId: Long, note: String = "", feeling: String = ""): Boolean {
+    suspend fun finishSession(
+        sessionId: Long,
+        note: String = "",
+        feeling: String = "",
+        finishedAt: Long = System.currentTimeMillis(),
+    ): Boolean {
         val kept = db.withTransaction {
             val data = sessionDao.withData(sessionId) ?: return@withTransaction null
             if (data.workingSets.isEmpty()) {
@@ -964,7 +980,7 @@ class GymRepository(
             }
             sessionDao.upsertSession(
                 data.session.copy(
-                    finishedAt = System.currentTimeMillis(),
+                    finishedAt = finishedAt.coerceAtLeast(data.session.startedAt),
                     note = note,
                     feeling = feeling,
                 ),
@@ -972,6 +988,7 @@ class GymRepository(
             true
         } ?: return false
         notifyChanged()
+        notifySessionActivity()
         return kept
     }
 
@@ -979,6 +996,7 @@ class GymRepository(
     suspend fun cancelSession(sessionId: Long) {
         sessionDao.deleteSession(sessionId)
         notifyChanged()
+        notifySessionActivity()
     }
 
     suspend fun setSessionNote(sessionId: Long, note: String) {

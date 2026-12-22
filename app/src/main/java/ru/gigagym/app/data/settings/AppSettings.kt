@@ -26,6 +26,9 @@ data class SettingsState(
     val restNotificationEnabled: Boolean = true,
     val defaultRestSeconds: Int = 90,
     val defaultStepKg: Double = 2.5,
+    /** Автоматически завершать забытую тренировку после периода бездействия. */
+    val autoFinishEnabled: Boolean = true,
+    val autoFinishMinutes: Int = 60,
     val deloadEnabled: Boolean = true,
     val deloadWeeks: Int = 6,
     val lastDeloadEpochDay: Long = 0L,
@@ -108,6 +111,8 @@ class AppSettings(context: Context) {
             remindersPausedUntilEpochDay = imported.remindersPausedUntilEpochDay.coerceIn(0L, maxEpochDay),
             defaultRestSeconds = imported.defaultRestSeconds.coerceIn(10, 900),
             defaultStepKg = validStep,
+            autoFinishEnabled = imported.autoFinishEnabled,
+            autoFinishMinutes = imported.autoFinishMinutes.coerceIn(15, 720),
             deloadWeeks = imported.deloadWeeks.coerceIn(2, 52),
             lastDeloadEpochDay = imported.lastDeloadEpochDay.coerceIn(0L, maxEpochDay),
             deloadSnoozeUntilEpochDay = imported.deloadSnoozeUntilEpochDay.coerceIn(0L, maxEpochDay),

@@ -570,6 +570,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 app.container.reminders.reschedule()
                 app.container.goalReminders.rescheduleAll()
+                app.container.autoFinish.checkAndSync()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

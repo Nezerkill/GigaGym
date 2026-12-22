@@ -20,6 +20,7 @@ import ru.gigagym.app.data.reminder.GoalReminderScheduler
 import ru.gigagym.app.data.reminder.PrefsRestTimerStore
 import ru.gigagym.app.data.reminder.RestTimer
 import ru.gigagym.app.data.reminder.RestTimerController
+import ru.gigagym.app.data.reminder.WorkoutAutoFinishManager
 import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
@@ -40,9 +41,18 @@ class AppContainer(context: Context) {
         .addMigrations(*Migrations.ALL)
         .build()
 
-    val repository = GymRepository(database, settings) {
-        ru.gigagym.app.ui.widget.WidgetUpdater.request(context)
-    }
+    private var sessionActivityHandler: () -> Unit = {}
+
+    val repository = GymRepository(
+        db = database,
+        settings = settings,
+        onDataChanged = {
+            ru.gigagym.app.ui.widget.WidgetUpdater.request(context)
+        },
+        onSessionActivity = {
+            sessionActivityHandler()
+        },
+    )
     val photos = PhotoStore(context)
     val reminders = ReminderScheduler(context, settings)
     val goalReminders = GoalReminderScheduler(context, repository)
@@ -51,6 +61,7 @@ class AppContainer(context: Context) {
         photos = photos,
         onImported = {
             goalReminders.rescheduleAll(clearDelivered = true)
+            autoFinish.syncScheduleAsync()
             ru.gigagym.app.ui.widget.WidgetUpdater.request(context)
         },
         catalogLock = repository.seedMutex,
@@ -65,6 +76,15 @@ class AppContainer(context: Context) {
         store = PrefsRestTimerStore(context),
     )
     val workoutNotifier = WorkoutStatusNotifier(context)
+    val autoFinish = WorkoutAutoFinishManager(
+        context = context,
+        repository = repository,
+        settings = settings,
+        restTimer = restTimer,
+        workoutNotifier = workoutNotifier,
+        health = health,
+        scope = scope,
+    )
     val geminiKeys = GeminiKeyStore(context)
 
     private val http = UrlConnectionHttpTransport()
@@ -80,7 +100,9 @@ class AppContainer(context: Context) {
     )
 
     init {
+        sessionActivityHandler = { autoFinish.syncScheduleAsync() }
         autoBackup.syncSchedule()
+        autoFinish.syncScheduleAsync()
         scope.launch { updates.checkInBackground() }
         scope.launch {
             repository.ensureCatalogSeeded()

@@ -481,6 +481,7 @@ fun GigaGymNav(
                             restTimer = container.restTimer,
                             workoutNotifier = container.workoutNotifier,
                             autoBackup = container.autoBackup,
+                            autoFinish = container.autoFinish,
                         )
                     },
                 )

@@ -60,6 +60,7 @@ import java.util.Locale
 import ru.gigagym.app.BuildConfig
 import ru.gigagym.app.data.health.HealthAvailability
 import ru.gigagym.app.data.reminder.ExactAlarms
+import ru.gigagym.app.data.reminder.WorkoutAutoFinishPolicy
 import ru.gigagym.app.data.model.ThemeMode
 import ru.gigagym.app.data.update.UpdateState
 import ru.gigagym.app.domain.Schedule
@@ -253,6 +254,32 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         checked = state.restNotificationEnabled,
                         onCheckedChange = viewModel::setRestNotificationEnabled,
                     )
+                    SwitchRow(
+                        title = "Автозавершение тренировки",
+                        subtitle = if (state.autoFinishEnabled) {
+                            "Через ${formatAutoFinishTimeout(state.autoFinishMinutes)} без новых подходов"
+                        } else {
+                            "Если забыл завершить после тренировки"
+                        },
+                        checked = state.autoFinishEnabled,
+                        onCheckedChange = viewModel::setAutoFinishEnabled,
+                    )
+                    if (state.autoFinishEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WorkoutAutoFinishPolicy.presetMinutes.forEach { minutes ->
+                                FilterChip(
+                                    selected = state.autoFinishMinutes == minutes,
+                                    onClick = { viewModel.setAutoFinishMinutes(minutes) },
+                                    label = { Text(formatAutoFinishTimeout(minutes)) },
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     ValueRow(
                         title = "Отдых для новых упражнений",
@@ -1348,4 +1375,9 @@ private fun GeminiKeyDialog(
             TextButton(onClick = onDismiss) { Text("Отмена") }
         },
     )
+}
+
+private fun formatAutoFinishTimeout(minutes: Int): String = when {
+    minutes % 60 == 0 && minutes >= 120 -> "${minutes / 60} ч"
+    else -> "$minutes мин"
 }

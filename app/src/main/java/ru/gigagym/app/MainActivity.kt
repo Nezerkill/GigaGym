@@ -73,9 +73,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val container = (application as GigaGymApp).container
         // Пока приложение было в фоне, процесс могли заморозить. Пересчитываем
-        // отдых от монотонных часов сразу, не дожидаясь первого тика.
-        (application as GigaGymApp).container.restTimer.refresh()
+        // отдых от монотонных часов сразу, не дожидаясь первого тика, и проверяем
+        // не просрочилась ли забытая активная тренировка.
+        container.restTimer.refresh()
+        container.autoFinish.syncScheduleAsync()
     }
 
     override fun onNewIntent(intent: Intent) {

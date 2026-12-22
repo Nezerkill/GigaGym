@@ -24,6 +24,8 @@ import ru.gigagym.app.data.nutrition.GeminiKeyStore
 import ru.gigagym.app.data.reminder.GoalReminderScheduler
 import ru.gigagym.app.data.reminder.ReminderScheduler
 import ru.gigagym.app.data.reminder.RestTimer
+import ru.gigagym.app.data.reminder.WorkoutAutoFinishManager
+import ru.gigagym.app.data.reminder.WorkoutAutoFinishPolicy
 import ru.gigagym.app.data.reminder.WorkoutStatusNotifier
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
@@ -57,6 +59,7 @@ class SettingsViewModel(
     private val restTimer: RestTimer? = null,
     private val workoutNotifier: WorkoutStatusNotifier? = null,
     private val autoBackup: AutoBackupManager? = null,
+    private val autoFinish: WorkoutAutoFinishManager? = null,
 ) : ViewModel() {
 
     private val contentResolver = context.applicationContext.contentResolver
@@ -152,6 +155,18 @@ class SettingsViewModel(
 
     fun setRestNotificationEnabled(value: Boolean) =
         settings.update { it.copy(restNotificationEnabled = value) }
+
+    fun setAutoFinishEnabled(value: Boolean) {
+        settings.update { it.copy(autoFinishEnabled = value) }
+        autoFinish?.syncScheduleAsync()
+    }
+
+    fun setAutoFinishMinutes(minutes: Int) {
+        settings.update {
+            it.copy(autoFinishMinutes = WorkoutAutoFinishPolicy.clampTimeoutMinutes(minutes))
+        }
+        autoFinish?.syncScheduleAsync()
+    }
 
     fun setHealthAutoExport(value: Boolean) =
         settings.update { it.copy(healthAutoExport = value) }
