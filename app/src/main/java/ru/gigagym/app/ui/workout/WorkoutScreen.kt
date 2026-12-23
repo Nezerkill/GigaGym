@@ -9,6 +9,7 @@ import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -45,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,8 +71,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,7 +81,6 @@ import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.reminder.ExactAlarms
 import ru.gigagym.app.data.media.previewPhoto
-import ru.gigagym.app.domain.PlateCalculator
 import ru.gigagym.app.domain.WarmupCalculator
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.domain.PainZone
@@ -94,6 +92,7 @@ import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.RestProgress
 import ru.gigagym.app.ui.library.ExercisePickerSheet
+import ru.gigagym.app.ui.util.EditSetLogDialog
 import ru.gigagym.app.ui.util.FinishWorkoutDialog
 import ru.gigagym.app.ui.util.NumberInputDialog
 import ru.gigagym.app.ui.util.ConfirmDialog
@@ -131,6 +130,8 @@ fun WorkoutScreen(
         }
     }
     var showGeneralWarmup by rememberSaveable { mutableStateOf(true) }
+    var supersetFocusId by remember { mutableStateOf<Long?>(null) }
+    val listState = rememberLazyListState()
     var editingSet by remember { mutableStateOf<WorkSetUi?>(null) }
     var editingNote by remember { mutableStateOf<WorkoutItemUi?>(null) }
     var askedExactAlarm by remember { mutableStateOf(false) }
@@ -192,6 +193,17 @@ fun WorkoutScreen(
                 }
                 WorkoutEvent.EmptyWorkout -> showEmptyFinish = true
                 WorkoutEvent.WorkoutDiscarded -> showDiscardedFinish = true
+                is WorkoutEvent.SupersetNext -> {
+                    supersetFocusId = event.sessionExerciseId
+                    val targetIdx = state.items.indexOfFirst { it.sessionExerciseId == event.sessionExerciseId }
+                    if (targetIdx >= 0) {
+                        val headerOffset = (if (showGeneralWarmup) 1 else 0) + (if (state.deloadActive) 1 else 0)
+                        scope.launch { listState.animateScrollToItem(targetIdx + headerOffset) }
+                    }
+                    scope.launch {
+                        snackbar.showSnackbar("Суперсет: переходи к «${event.exerciseName}»")
+                    }
+                }
             }
         }
     }
@@ -260,6 +272,7 @@ fun WorkoutScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -304,6 +317,7 @@ fun WorkoutScreen(
                     } else {
                         WorkoutExerciseCard(
                             item = item,
+                            isSupersetFocused = supersetFocusId == item.sessionExerciseId,
                             canMoveUp = canMoveUp,
                             canMoveDown = canMoveDown,
                             onMoveUp = { viewModel.moveExercise(item.sessionExerciseId, -1) },
@@ -312,6 +326,7 @@ fun WorkoutScreen(
                             painWarning = painState.warnings[item.exercise.id],
                             onTogglePain = { zone -> viewModel.togglePain(item.exercise.id, zone) },
                             onLog = { weight, reps, seconds, meters, rir, warmup ->
+                                if (supersetFocusId == item.sessionExerciseId) supersetFocusId = null
                                 viewModel.logSet(
                                     item, weight, reps, rir, warmup,
                                     durationSeconds = seconds,
@@ -446,28 +461,27 @@ fun WorkoutScreen(
     }
 
     pendingReplace?.let { (sessionExerciseId, newExerciseId) ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pendingReplace = null },
-            title = { Text("Заменить упражнение") },
-            text = { Text("Только на сегодня или поменять этот день в расписании навсегда?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingReplace = null
-                    viewModel.replaceExercise(sessionExerciseId, newExerciseId, forever = true)
-                }) { Text("Навсегда") }
+        ReplaceScopeDialog(
+            onDismiss = { pendingReplace = null },
+            onTodayOnly = {
+                pendingReplace = null
+                viewModel.replaceExercise(sessionExerciseId, newExerciseId, forever = false)
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingReplace = null
-                    viewModel.replaceExercise(sessionExerciseId, newExerciseId, forever = false)
-                }) { Text("Только сегодня") }
+            onForever = {
+                pendingReplace = null
+                viewModel.replaceExercise(sessionExerciseId, newExerciseId, forever = true)
             },
         )
     }
 
     editingSet?.let { set ->
-        EditSetDialog(
-            set = set,
+        EditSetLogDialog(
+            initialWeightKg = set.weightKg,
+            initialReps = set.reps,
+            durationSeconds = set.durationSeconds,
+            distanceMeters = set.distanceMeters,
+            initialRir = set.rir,
+            initialNote = set.note,
             onDismiss = { editingSet = null },
             onConfirm = { weight, reps, distance, rir, note ->
                 editingSet = null
@@ -477,123 +491,15 @@ fun WorkoutScreen(
     }
 
     editingNote?.let { item ->
-        var note by remember(item.sessionExerciseId) { mutableStateOf(item.note) }
-        AlertDialog(
-            onDismissRequest = { editingNote = null },
-            title = { Text("Заметка · ${item.exercise.name}") },
-            text = {
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it.take(200) },
-                    label = { Text("Техника, ощущения, настройки тренажёра") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setExerciseNote(item, note)
-                    editingNote = null
-                }) { Text("Сохранить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingNote = null }) { Text("Отмена") }
+        ExerciseNoteDialog(
+            item = item,
+            onDismiss = { editingNote = null },
+            onSave = { note ->
+                viewModel.setExerciseNote(item, note)
+                editingNote = null
             },
         )
     }
-}
-
-@Composable
-private fun EditSetDialog(
-    set: WorkSetUi,
-    onDismiss: () -> Unit,
-    onConfirm: (weightKg: Double, reps: Int, distanceMeters: Double?, rir: RirLevel?, note: String) -> Unit,
-) {
-    var weight by remember(set.id) { mutableStateOf(set.weightKg.format()) }
-    var reps by remember(set.id) { mutableStateOf((set.durationSeconds ?: set.reps).toString()) }
-    var distance by remember(set.id) {
-        mutableStateOf(set.distanceMeters?.format().orEmpty())
-    }
-    var rir by remember(set.id) { mutableStateOf(set.rir) }
-    var note by remember(set.id) { mutableStateOf(set.note) }
-    val weightValue = weight.replace(',', '.').toDoubleOrNull()
-    val repsValue = reps.toIntOrNull()
-    val distanceValue = if (set.distanceMeters != null) {
-        distance.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-    } else {
-        null
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (set.isWarmup) "Разминка" else "Подход ${set.setNumber}") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = weight,
-                    onValueChange = { value ->
-                        weight = value.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
-                    },
-                    label = { Text("Вес, кг") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                if (set.distanceMeters != null) {
-                    OutlinedTextField(
-                        value = distance,
-                        onValueChange = { value ->
-                            distance = value.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
-                        },
-                        label = { Text("Дистанция, м") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = reps,
-                        onValueChange = { value -> reps = value.filter(Char::isDigit).take(4) },
-                        label = { Text(if (set.durationSeconds != null) "Секунды" else "Повторы") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RirLevel.entries.forEach { option ->
-                        FilterChip(
-                            selected = rir == option,
-                            onClick = { rir = if (rir == option) null else option },
-                            label = { Text(option.shortLabel) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it.take(200) },
-                    label = { Text("Заметка") },
-                    minLines = 1,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            val quantityOk = if (set.distanceMeters != null) distanceValue != null else repsValue != null
-            TextButton(
-                onClick = { onConfirm(weightValue ?: 0.0, repsValue ?: 0, distanceValue, rir, note) },
-                enabled = weightValue != null && quantityOk,
-            ) { Text("Сохранить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
 }
 
 @Composable
@@ -735,6 +641,7 @@ private fun SkippedExerciseCard(
 @Composable
 private fun WorkoutExerciseCard(
     item: WorkoutItemUi,
+    isSupersetFocused: Boolean = false,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -789,7 +696,13 @@ private fun WorkoutExerciseCard(
     val done = item.workingSets.size
     val complete = done >= item.plannedSets
 
-    AppCard {
+    AppCard(
+        border = if (isSupersetFocused) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        },
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ExercisePhoto(
                 path = item.exercise.previewPhoto(),
@@ -810,9 +723,17 @@ private fun WorkoutExerciseCard(
                 )
                 if (item.supersetGroup != null) {
                     Text(
-                        "Суперсет ${('A' + (item.supersetGroup - 1) % 26)}",
+                        if (isSupersetFocused) {
+                            "Суперсет ${('A' + (item.supersetGroup - 1) % 26)} · твоя очередь"
+                        } else {
+                            "Суперсет ${('A' + (item.supersetGroup - 1) % 26)}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = if (isSupersetFocused) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
                     )
                 }
                 Text(
@@ -1205,80 +1126,22 @@ private fun WorkoutExerciseCard(
         )
     }
     if (showPlates) {
-        val barKg = item.exercise.barWeightKg ?: 20.0
-        val load = PlateCalculator.calculate(weight, barKg, available = availablePlates)
-        AlertDialog(
-            onDismissRequest = { showPlates = false },
-            title = { Text("Блины на штангу") },
-            text = {
-                Column {
-                    Text("Цель: ${weight.format()} кг")
-                    Spacer(Modifier.height(6.dp))
-                    Text(PlateCalculator.describe(load))
-                    if (!load.exact) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Точный вес не набирается — возьми ближайший.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPlates = false }) { Text("Закрыть") }
-            },
+        PlateLoadDialog(
+            weightKg = weight,
+            barKg = item.exercise.barWeightKg ?: 20.0,
+            availablePlates = availablePlates,
+            onDismiss = { showPlates = false },
         )
     }
     if (showWarmup) {
-        val barKg = if (item.exercise.equipment == ru.gigagym.app.data.model.Equipment.BARBELL) {
-            item.exercise.barWeightKg ?: 20.0
-        } else {
-            0.0
-        }
-        val warmups = WarmupCalculator.sets(
+        WarmupPreviewDialog(
+            item = item,
             workingWeightKg = if (showWeight) weight else 0.0,
-            stepKg = item.exercise.weightStepKg,
-            timed = item.exercise.isTimed,
-            repMax = item.repMax,
-            minWeightKg = barKg,
-            includeBar = barKg > 0.0,
-            loadStepKg = if (barKg > 0.0) (availablePlates.minOrNull() ?: 0.0) * 2 else 0.0,
-        )
-        AlertDialog(
-            onDismissRequest = { showWarmup = false },
-            title = { Text("Разминка") },
-            text = {
-                Column {
-                    if (warmups.isEmpty()) {
-                        Text("Укажи рабочий вес — и покажу разминочные подходы.")
-                    } else {
-                        Text(
-                            "Перед рабочими подходами:",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        warmups.forEach { warmup ->
-                            Text(
-                                "${warmup.weightKg.format()} кг × ${warmup.reps}" +
-                                    if (item.exercise.isTimed) " с" else "",
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = warmups.isNotEmpty(),
-                    onClick = {
-                        showWarmup = false
-                        onWarmup(if (showWeight) weight else 0.0)
-                    },
-                ) { Text("Добавить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showWarmup = false }) { Text("Отмена") }
+            availablePlates = availablePlates,
+            onDismiss = { showWarmup = false },
+            onAdd = {
+                showWarmup = false
+                onWarmup(if (showWeight) weight else 0.0)
             },
         )
     }

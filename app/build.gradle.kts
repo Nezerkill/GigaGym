@@ -18,8 +18,8 @@ android {
         applicationId = "ru.gigagym.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.12.1"
+        versionCode = 25
+        versionName = "1.13.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")
@@ -84,6 +84,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
@@ -131,7 +132,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
+    testImplementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")

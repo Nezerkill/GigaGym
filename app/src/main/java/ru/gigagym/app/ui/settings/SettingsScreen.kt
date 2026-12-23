@@ -24,12 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,8 +33,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,7 +41,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -903,101 +896,34 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     }
 
     pendingImport?.let { uri ->
-        AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text("Импортировать бэкап?") },
-            text = {
-                Text(
-                    "Импорт заменит все данные: тренировки, историю подходов, шаблоны, " +
-                        "метрики, цели и настройки из файла. Текущие данные будут удалены.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingImport = null
-                        viewModel.importJson(uri)
-                    },
-                ) { Text("Импортировать") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingImport = null }) { Text("Отмена") }
+        ImportBackupConfirmDialog(
+            onDismiss = { pendingImport = null },
+            onConfirm = {
+                pendingImport = null
+                viewModel.importJson(uri)
             },
         )
     }
 
     if (resetStep == 1) {
-        AlertDialog(
-            onDismissRequest = { resetStep = 0 },
-            title = { Text("Удалить все данные?") },
-            text = {
-                Text(
-                    "Будут удалены все тренировки и подходы, шаблоны, вес, кардио, " +
-                        "обхваты, цели с критериями и тестами, метки боли, свои упражнения " +
-                        "и их фото. Встроенный каталог и стартовая программа восстановятся, " +
-                        "отсчёт программы начнётся с сегодня. Настройки приложения " +
-                        "(тема, напоминания) останутся.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { resetStep = 2 }) { Text("Продолжить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { resetStep = 0 }) { Text("Отмена") }
-            },
+        ResetDataStepOneDialog(
+            onDismiss = { resetStep = 0 },
+            onContinue = { resetStep = 2 },
         )
     }
 
     if (resetStep == 2) {
-        AlertDialog(
-            onDismissRequest = { resetStep = 0 },
-            title = { Text("Точно удалить?") },
-            text = {
-                Text(
-                    "Это действие нельзя отменить. Сначала сделай экспорт JSON, " +
-                        "если хочешь сохранить данные.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        resetStep = 0
-                        viewModel.resetAllData()
-                    },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) { Text("Удалить навсегда") }
-            },
-            dismissButton = {
-                TextButton(onClick = { resetStep = 0 }) { Text("Отмена") }
+        ResetDataStepTwoDialog(
+            onDismiss = { resetStep = 0 },
+            onConfirm = {
+                resetStep = 0
+                viewModel.resetAllData()
             },
         )
     }
 
     if (showLicenses) {
-        AlertDialog(
-            onDismissRequest = { showLicenses = false },
-            title = { Text("Лицензии") },
-            text = {
-                Column {
-                    Text("GigaGym — MIT License, © 2026 Nezerkill.")
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Иллюстрации упражнений — Free Exercise DB " +
-                            "(Unlicense, public domain).",
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Пути карты мышц — MuscleMap, MIT License, " +
-                            "© 2026 Melih Colpan.",
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLicenses = false }) { Text("Закрыть") }
-            },
-        )
+        LicensesDialog(onDismiss = { showLicenses = false })
     }
 }
 
@@ -1253,128 +1179,6 @@ private fun ValueRow(title: String, value: String, onClick: () -> Unit) {
             )
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReminderTimeDialog(
-    hour: Int,
-    minute: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit,
-) {
-    val picker = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Время напоминания") },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                TimePicker(state = picker)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(picker.hour, picker.minute) }) { Text("Готово") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
-}
-
-private val PLATE_OPTIONS = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25, 0.5, 0.25)
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlateWeightsDialog(
-    initial: Set<Double>,
-    onDismiss: () -> Unit,
-    onConfirm: (Set<Double>) -> Unit,
-) {
-    var weights by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Блины в зале") },
-        text = {
-            Column {
-                Text(
-                    "Калькулятор подберёт только отмеченные блины.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    (PLATE_OPTIONS + initial).distinct().sortedDescending().forEach { plate ->
-                        FilterChip(
-                            selected = plate in weights,
-                            onClick = {
-                                weights = if (plate in weights) weights - plate else weights + plate
-                            },
-                            label = { Text(plate.format()) },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(weights) },
-                enabled = weights.isNotEmpty(),
-            ) { Text("Сохранить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
-}
-
-/** Ввод ключа Gemini API: маскируется, хранится вне бэкапа. */
-@Composable
-private fun GeminiKeyDialog(
-    hasKey: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    var value by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ключ Gemini API") },
-        text = {
-            Column {
-                Text(
-                    "Ключ можно получить бесплатно в Google AI Studio. Он останется " +
-                        "на этом устройстве и не попадёт в резервную копию.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it.take(200) },
-                    label = { Text("API key") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (hasKey) {
-                    TextButton(onClick = onClear) {
-                        Text("Удалить ключ", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = value.isNotBlank(), onClick = { onSave(value) }) {
-                Text("Сохранить")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
 }
 
 private fun formatAutoFinishTimeout(minutes: Int): String = when {

@@ -145,6 +145,32 @@ sealed interface WorkoutEvent {
 
     /** Тренировка без рабочих подходов уже удалена репозиторием. */
     data object WorkoutDiscarded : WorkoutEvent
+
+    /** В суперсете осталось парное упражнение текущего раунда: переходим без отдыха. */
+    data class SupersetNext(
+        val sessionExerciseId: Long,
+        val exerciseName: String,
+    ) : WorkoutEvent
+}
+
+/**
+ * Выбирает следующее парное упражнение того же суперсета, если в текущем раунде
+ * оно ещё отстаёт по числу рабочих подходов и не дошло до своего плана.
+ */
+internal fun nextSupersetPartner(
+    items: List<WorkoutItemUi>,
+    justLogged: WorkoutItemUi,
+): WorkoutItemUi? {
+    val group = justLogged.supersetGroup ?: return null
+    val groupItems = items.filter { !it.isSkipped && it.supersetGroup == group }
+    if (groupItems.size < 2) return null
+    val loggedCountAfter = justLogged.workingSets.size + 1
+    val currentIndex = groupItems.indexOfFirst { it.sessionExerciseId == justLogged.sessionExerciseId }
+        .coerceAtLeast(0)
+    val ordered = groupItems.drop(currentIndex + 1) + groupItems.take(currentIndex)
+    return ordered.firstOrNull { partner ->
+        partner.workingSets.size < partner.plannedSets && partner.workingSets.size < loggedCountAfter
+    }
 }
 
 /** Остаток отдыха после «−30 с»: не уходит ниже нуля. */
@@ -258,6 +284,7 @@ class WorkoutViewModel(
                     workoutNotifier.show(
                         title = session.session.title.ifBlank { "Тренировка" },
                         text = "Подходов: $done из $planned",
+                        canRepeatLastSet = done > 0,
                     )
                 } else {
                     workoutNotifier.hide()
@@ -314,7 +341,19 @@ class WorkoutViewModel(
                 durationSeconds = durationSeconds,
                 distanceMeters = distanceMeters,
             )
-            if (!isWarmup && remainingAfter > 0) restTimer.start(item.restSeconds, item.exercise.name)
+            if (!isWarmup && remainingAfter > 0) {
+                val supersetNext = nextSupersetPartner(state.value.items, item)
+                if (supersetNext != null) {
+                    _events.tryEmit(
+                        WorkoutEvent.SupersetNext(
+                            sessionExerciseId = supersetNext.sessionExerciseId,
+                            exerciseName = supersetNext.exercise.name,
+                        ),
+                    )
+                } else {
+                    restTimer.start(item.restSeconds, item.exercise.name)
+                }
+            }
             // Живой рекорд: сравниваем оценку 1RM нового подхода с лучшим за всю историю
             // и уже записанными рабочими подходами этой тренировки.
             if (!isWarmup && reps > 0 && durationSeconds == null && distanceMeters == null) {

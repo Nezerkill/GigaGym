@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.stateIn
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
+import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
 import ru.gigagym.app.data.seed.ExerciseAliases
@@ -31,6 +32,14 @@ import java.time.YearMonth
 data class SetLineUi(
     val text: String,
     val rir: String?,
+    val id: Long = 0L,
+    val weightKg: Double = 0.0,
+    val reps: Int = 0,
+    val durationSeconds: Int? = null,
+    val distanceMeters: Double? = null,
+    val rirLevel: RirLevel? = null,
+    val note: String = "",
+    val isWarmup: Boolean = false,
 )
 
 /** Результат упражнения внутри завершённой тренировки. */
@@ -118,6 +127,7 @@ data class HistoryUiState(
     val query: String = "",
     val filterOptions: List<ExerciseFilterOption> = emptyList(),
     val months: List<MonthSessionsUi> = emptyList(),
+    val hasActiveSession: Boolean = false,
 ) {
     val monthTitle: String get() = Dates.monthTitle(month.atDay(1))
 }
@@ -176,6 +186,38 @@ class HistoryViewModel(
     /** Удаляет завершённую тренировку со всеми подходами: ошибочную запись надо уметь убрать. */
     fun deleteSession(sessionId: Long) {
         viewModelScope.launch { repository.deleteSession(sessionId) }
+    }
+
+    /** Исправляет подход завершённой тренировки прямо из «Истории». */
+    fun updateSet(
+        setId: Long,
+        weightKg: Double,
+        reps: Int,
+        distanceMeters: Double?,
+        rir: RirLevel?,
+        note: String,
+    ) {
+        viewModelScope.launch {
+            repository.updateSet(setId, weightKg, reps, rir, note, distanceMeters)
+        }
+    }
+
+    /** Удаляет ошибочный подход из завершённой тренировки. */
+    fun deleteSet(setId: Long) {
+        viewModelScope.launch { repository.deleteSet(setId) }
+    }
+
+    /** Обновляет заметку и самочувствие завершённой тренировки. */
+    fun updateSessionMeta(sessionId: Long, note: String, feeling: String) {
+        viewModelScope.launch { repository.updateSessionMeta(sessionId, note, feeling) }
+    }
+
+    /** Повторяет прошлую тренировку, создавая новую активную сессию с тем же составом. */
+    fun repeatSession(sourceSessionId: Long, onResult: (started: Boolean) -> Unit) {
+        viewModelScope.launch {
+            val id = repository.startSessionFromSession(sourceSessionId)
+            onResult(id != null)
+        }
     }
 
     /**
@@ -265,6 +307,7 @@ class HistoryViewModel(
             query = options.query,
             filterOptions = filterOptions,
             months = months,
+            hasActiveSession = sessions.any { it.session.finishedAt == null },
         )
     }
 
@@ -344,6 +387,14 @@ class HistoryViewModel(
     private fun setLine(set: SetLogEntity, timed: Boolean): SetLineUi = SetLineUi(
         text = HistoryMapper.formatSet(HistoryMapper.toWorkSet(set, timed)),
         rir = set.rir?.shortLabel,
+        id = set.id,
+        weightKg = set.weightKg,
+        reps = set.reps,
+        durationSeconds = set.durationSeconds,
+        distanceMeters = set.distanceMeters,
+        rirLevel = set.rir,
+        note = set.note,
+        isWarmup = set.isWarmup,
     )
 
     private fun buildFocus(

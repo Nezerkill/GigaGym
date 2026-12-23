@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -42,10 +41,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,7 +71,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,8 +85,6 @@ import kotlinx.coroutines.withContext
 import ru.gigagym.app.R
 import ru.gigagym.app.data.db.entity.FoodProductEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
-import ru.gigagym.app.domain.NutritionGoalMode
-import ru.gigagym.app.domain.NutritionLogic
 import ru.gigagym.app.domain.RecentFoodItem
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
@@ -159,6 +153,9 @@ fun NutritionScreen(
     var editingEntry by remember { mutableStateOf<NutritionEntryEntity?>(null) }
     var showTargetsDialog by rememberSaveable { mutableStateOf(false) }
     var showBarcodeScanner by rememberSaveable { mutableStateOf(false) }
+    var showSavedProducts by rememberSaveable { mutableStateOf(false) }
+    var showNewProductDialog by rememberSaveable { mutableStateOf(false) }
+    var selectedSavedProduct by remember { mutableStateOf<FoodProductEntity?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -237,10 +234,12 @@ fun NutritionScreen(
             item(key = "quick_actions") {
                 NutritionQuickActionsCard(
                     recentFoods = state.recentFoods,
+                    savedProductsCount = state.savedProducts.size,
                     hasPreviousDayEntries = state.hasPreviousDayEntries,
                     meal = meal,
                     onBarcode = { showBarcodeScanner = true },
                     onManual = { showManualDialog = true },
+                    onSavedProducts = { showSavedProducts = true },
                     onCopyYesterday = {
                         viewModel.copyPreviousDay { copied ->
                             scope.launch {
@@ -312,10 +311,10 @@ fun NutritionScreen(
             initialMeal = meal,
             editing = null,
             onDismiss = { showManualDialog = false },
-            onConfirm = { chosenMeal, name, grams, kcal, protein, fat, carbs ->
+            onConfirm = { chosenMeal, name, grams, kcal, protein, fat, carbs, saveAsProduct ->
                 meal = chosenMeal
                 showManualDialog = false
-                viewModel.addManual(chosenMeal, name, grams, kcal, protein, fat, carbs)
+                viewModel.addManual(chosenMeal, name, grams, kcal, protein, fat, carbs, saveAsProduct)
             },
         )
     }
@@ -327,9 +326,62 @@ fun NutritionScreen(
             initialMeal = entry.meal,
             editing = entry,
             onDismiss = { editingEntry = null },
-            onConfirm = { chosenMeal, name, grams, kcal, protein, fat, carbs ->
+            onConfirm = { chosenMeal, name, grams, kcal, protein, fat, carbs, _ ->
                 editingEntry = null
                 viewModel.updateEntry(entry, chosenMeal, name, grams, kcal, protein, fat, carbs)
+            },
+        )
+    }
+
+    if (showSavedProducts) {
+        SavedProductsDialog(
+            products = state.savedProducts,
+            onDismiss = { showSavedProducts = false },
+            onSelect = { product ->
+                showSavedProducts = false
+                selectedSavedProduct = product
+            },
+            onCreateNew = {
+                showSavedProducts = false
+                showNewProductDialog = true
+            },
+            onDelete = { viewModel.deleteSavedProduct(it) },
+        )
+    }
+
+    selectedSavedProduct?.let { product ->
+        BarcodeProductDialog(
+            product = product,
+            fromCache = true,
+            initialMeal = meal,
+            onDismiss = { selectedSavedProduct = null },
+            onConfirm = { chosenMeal, grams ->
+                meal = chosenMeal
+                selectedSavedProduct = null
+                viewModel.addFromSavedProduct(product, grams, chosenMeal)
+                scope.launch { snackbarHostState.showSnackbar("Добавлено: ${product.name}") }
+            },
+        )
+    }
+
+    if (showNewProductDialog) {
+        NewCustomProductDialog(
+            initialMeal = meal,
+            onDismiss = { showNewProductDialog = false },
+            onSave = { name, brand, kcal100, protein100, fat100, carbs100, portionGrams, chosenMeal ->
+                meal = chosenMeal
+                showNewProductDialog = false
+                viewModel.saveCustomFoodProduct(
+                    name = name,
+                    brand = brand,
+                    kcalPer100g = kcal100,
+                    proteinPer100g = protein100,
+                    fatPer100g = fat100,
+                    carbsPer100g = carbs100,
+                    portionGrams = portionGrams,
+                    meal = chosenMeal,
+                )
+                scope.launch { snackbarHostState.showSnackbar("Продукт сохранён: $name") }
             },
         )
     }
@@ -518,13 +570,16 @@ private fun MacroBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NutritionQuickActionsCard(
     recentFoods: List<RecentFoodItem>,
+    savedProductsCount: Int,
     hasPreviousDayEntries: Boolean,
     meal: String,
     onBarcode: () -> Unit,
     onManual: () -> Unit,
+    onSavedProducts: () -> Unit,
     onCopyYesterday: () -> Unit,
     onQuickAdd: (RecentFoodItem) -> Unit,
 ) {
@@ -567,9 +622,23 @@ private fun NutritionQuickActionsCard(
                 Text("Вручную", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (hasPreviousDayEntries) {
-            Spacer(Modifier.height(6.dp))
-            AssistChip(onClick = onCopyYesterday, label = { Text("Повторить вчерашний день") })
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AssistChip(
+                onClick = onSavedProducts,
+                label = {
+                    Text(
+                        if (savedProductsCount > 0) "Мои продукты ($savedProductsCount)"
+                        else "Мои продукты",
+                    )
+                },
+            )
+            if (hasPreviousDayEntries) {
+                AssistChip(onClick = onCopyYesterday, label = { Text("Повторить вчерашний день") })
+            }
         }
         if (recentFoods.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -762,469 +831,6 @@ private fun NutritionAiCard(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NutritionEntryDialog(
-    title: String,
-    confirmText: String,
-    initialMeal: String,
-    editing: NutritionEntryEntity?,
-    onDismiss: () -> Unit,
-    onConfirm: (meal: String, name: String, grams: Double, kcal: Int, protein: Double, fat: Double, carbs: Double) -> Unit,
-) {
-    var meal by remember(editing) { mutableStateOf(initialMeal) }
-    var name by remember(editing) { mutableStateOf(editing?.name.orEmpty()) }
-    var grams by remember(editing) {
-        mutableStateOf(editing?.grams?.takeIf { it > 0.0 }?.format().orEmpty())
-    }
-    var kcal by remember(editing) { mutableStateOf(editing?.kcal?.toString().orEmpty()) }
-    var protein by remember(editing) {
-        mutableStateOf(editing?.proteinG?.takeIf { it > 0.0 }?.format().orEmpty())
-    }
-    var fat by remember(editing) {
-        mutableStateOf(editing?.fatG?.takeIf { it > 0.0 }?.format().orEmpty())
-    }
-    var carbs by remember(editing) {
-        mutableStateOf(editing?.carbsG?.takeIf { it > 0.0 }?.format().orEmpty())
-    }
-    var autoScale by remember(editing) { mutableStateOf(editing != null && editing.grams > 0.0) }
-    val kcalValue = kcal.toIntOrNull()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    NutritionViewModel.meals.forEach { (code, label) ->
-                        FilterChip(
-                            selected = meal == code,
-                            onClick = { meal = code },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(120) },
-                    label = { Text("Название") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = kcal,
-                        onValueChange = { kcal = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Ккал") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = grams,
-                        onValueChange = { raw ->
-                            val filtered = raw.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
-                            grams = filtered
-                            if (autoScale && editing != null) {
-                                val parsed = filtered.replace(',', '.').toDoubleOrNull()
-                                if (parsed != null && parsed > 0.0) {
-                                    NutritionLogic.scaleEntryForGrams(editing, parsed)?.let { scaled ->
-                                        kcal = scaled.kcal.toString()
-                                        protein = scaled.proteinG.format()
-                                        fat = scaled.fatG.format()
-                                        carbs = scaled.carbsG.format()
-                                    }
-                                }
-                            }
-                        },
-                        label = { Text("Граммы") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (editing != null && editing.grams > 0.0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { autoScale = !autoScale },
-                    ) {
-                        Checkbox(checked = autoScale, onCheckedChange = { autoScale = it })
-                        Text(
-                            "Пересчитывать КБЖУ при смене граммов",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = protein,
-                        onValueChange = { v -> protein = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Б, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = fat,
-                        onValueChange = { v -> fat = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Ж, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbs,
-                        onValueChange = { v -> carbs = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("У, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(
-                        meal,
-                        name,
-                        grams.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        kcalValue ?: 0,
-                        protein.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        fat.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        carbs.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                    )
-                },
-                enabled = name.isNotBlank() && kcalValue != null,
-            ) { Text(confirmText) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NutritionTargetsDialog(
-    state: NutritionUiState,
-    onDismiss: () -> Unit,
-    onSave: (kcal: Int, protein: Int, fat: Int, carbs: Int) -> Unit,
-    onAutoCalculate: (weightKg: Double, mode: NutritionGoalMode) -> Unit,
-) {
-    var kcal by remember { mutableStateOf(state.kcalTarget.toString()) }
-    var protein by remember { mutableStateOf(state.proteinTarget.toString()) }
-    var fat by remember { mutableStateOf(state.fatTarget.toString()) }
-    var carbs by remember { mutableStateOf(state.carbsTarget.toString()) }
-    var weightText by remember {
-        mutableStateOf(state.latestBodyWeightKg?.format() ?: "75")
-    }
-    var mode by remember { mutableStateOf(NutritionGoalMode.MAINTAIN) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Дневная норма КБЖУ") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Авторасчёт по весу тела",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = weightText,
-                        onValueChange = { v -> weightText = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Вес, кг") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            val w = weightText.replace(',', '.').toDoubleOrNull() ?: return@TextButton
-                            val t = NutritionLogic.calculateTargets(w, mode)
-                            kcal = t.kcal.toString()
-                            protein = t.proteinG.toString()
-                            fat = t.fatG.toString()
-                            carbs = t.carbsG.toString()
-                        },
-                        enabled = (weightText.replace(',', '.').toDoubleOrNull() ?: 0.0) in 35.0..250.0,
-                    ) { Text("Рассчитать") }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    NutritionGoalMode.entries.forEach { item ->
-                        FilterChip(
-                            selected = mode == item,
-                            onClick = { mode = item },
-                            label = { Text(item.label) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = kcal,
-                        onValueChange = { kcal = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Ккал") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = protein,
-                        onValueChange = { protein = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Белки, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = fat,
-                        onValueChange = { fat = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Жиры, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbs,
-                        onValueChange = { carbs = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Углев., г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            val k = kcal.toIntOrNull()
-            val p = protein.toIntOrNull()
-            val f = fat.toIntOrNull()
-            val c = carbs.toIntOrNull()
-            TextButton(
-                onClick = {
-                    if (k != null && p != null && f != null && c != null) {
-                        onSave(k, p, f, c)
-                    } else {
-                        val w = weightText.replace(',', '.').toDoubleOrNull() ?: 75.0
-                        onAutoCalculate(w, mode)
-                    }
-                },
-                enabled = k != null && p != null && f != null && c != null,
-            ) { Text("Сохранить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BarcodeProductDialog(
-    product: FoodProductEntity,
-    fromCache: Boolean,
-    initialMeal: String,
-    onDismiss: () -> Unit,
-    onConfirm: (meal: String, grams: Double) -> Unit,
-) {
-    var meal by remember { mutableStateOf(initialMeal) }
-    var gramsText by remember { mutableStateOf(product.defaultGrams.format()) }
-    val grams = gramsText.replace(',', '.').toDoubleOrNull()
-    val scaled = grams?.takeIf { it > 0.0 }?.let { NutritionLogic.scaleProductForGrams(product, it) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(product.name) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val subtitle = buildString {
-                    if (product.brand.isNotBlank()) append("${product.brand} · ")
-                    append("на 100 г: ${product.kcalPer100g} ккал")
-                    if (fromCache) append(" · из кэша")
-                }
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    NutritionViewModel.meals.forEach { (code, label) ->
-                        FilterChip(
-                            selected = meal == code,
-                            onClick = { meal = code },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = gramsText,
-                    onValueChange = { v -> gramsText = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
-                    label = { Text("Порция, г") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (scaled != null) {
-                    Text(
-                        "Итого: ${scaled.kcal} ккал · Б ${scaled.proteinG.format()} · " +
-                            "Ж ${scaled.fatG.format()} · У ${scaled.carbsG.format()}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(meal, grams ?: 100.0) },
-                enabled = grams != null && grams > 0.0,
-            ) { Text("Добавить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BarcodeNotFoundDialog(
-    barcode: String,
-    initialMeal: String,
-    onDismiss: () -> Unit,
-    onSaveAndAdd: (
-        meal: String,
-        name: String,
-        kcal100: Int,
-        protein100: Double,
-        fat100: Double,
-        carbs100: Double,
-        grams: Double,
-    ) -> Unit,
-) {
-    var meal by remember { mutableStateOf(initialMeal) }
-    var name by remember { mutableStateOf("") }
-    var kcal100 by remember { mutableStateOf("") }
-    var protein100 by remember { mutableStateOf("") }
-    var fat100 by remember { mutableStateOf("") }
-    var carbs100 by remember { mutableStateOf("") }
-    var grams by remember { mutableStateOf("100") }
-    val kcalVal = kcal100.toIntOrNull()
-    val gramsVal = grams.replace(',', '.').toDoubleOrNull()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Продукт не найден") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Код $barcode не найден в Open Food Facts. Можно сохранить его на 100 г в локальную базу.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    NutritionViewModel.meals.forEach { (code, label) ->
-                        FilterChip(
-                            selected = meal == code,
-                            onClick = { meal = code },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(120) },
-                    label = { Text("Название") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = kcal100,
-                        onValueChange = { kcal100 = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Ккал / 100г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = grams,
-                        onValueChange = { v -> grams = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
-                        label = { Text("Порция, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = protein100,
-                        onValueChange = { v -> protein100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Б / 100г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = fat100,
-                        onValueChange = { v -> fat100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Ж / 100г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbs100,
-                        onValueChange = { v -> carbs100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("У / 100г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSaveAndAdd(
-                        meal,
-                        name,
-                        kcalVal ?: 0,
-                        protein100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        fat100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        carbs100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        gramsVal ?: 100.0,
-                    )
-                },
-                enabled = name.isNotBlank() && kcalVal != null && gramsVal != null && gramsVal > 0.0,
-            ) { Text("Сохранить и добавить") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        },
-    )
 }
 
 @Composable

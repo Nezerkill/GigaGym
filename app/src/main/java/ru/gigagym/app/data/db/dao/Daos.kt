@@ -224,6 +224,61 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE startedAt >= :fromMillis AND startedAt < :toMillis ORDER BY startedAt DESC LIMIT 1")
     suspend fun betweenOnce(fromMillis: Long, toMillis: Long): SessionWithData?
 
+    /** Предыдущая завершённая тренировка по тому же шаблону для сравнения на экране итога. */
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM sessions
+        WHERE templateId = :templateId
+          AND id != :excludeSessionId
+          AND finishedAt IS NOT NULL
+          AND startedAt < :beforeStartedAt
+        ORDER BY startedAt DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun previousFinishedByTemplate(
+        templateId: Long,
+        excludeSessionId: Long,
+        beforeStartedAt: Long,
+    ): SessionWithData?
+
+    /** Фолбэк поиска предыдущей тренировки по названию, если шаблон не привязан. */
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM sessions
+        WHERE title = :title
+          AND id != :excludeSessionId
+          AND finishedAt IS NOT NULL
+          AND startedAt < :beforeStartedAt
+        ORDER BY startedAt DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun previousFinishedByTitle(
+        title: String,
+        excludeSessionId: Long,
+        beforeStartedAt: Long,
+    ): SessionWithData?
+
+    /** Точечная выборка рабочих подходов прошлых завершённых тренировок по набору упражнений. */
+    @Query(
+        """
+        SELECT l.* FROM set_logs l
+        INNER JOIN sessions s ON s.id = l.sessionId
+        WHERE l.exerciseId IN (:exerciseIds)
+          AND l.isWarmup = 0
+          AND s.finishedAt IS NOT NULL
+          AND s.id != :excludeSessionId
+        ORDER BY l.loggedAt ASC
+        """,
+    )
+    suspend fun historicalWorkingSetsForExercises(
+        exerciseIds: List<Long>,
+        excludeSessionId: Long,
+    ): List<SetLogEntity>
+
     @Upsert
     suspend fun upsertSession(session: SessionEntity): Long
 

@@ -32,11 +32,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import ru.gigagym.app.R
 import ru.gigagym.app.domain.Schedule
 import ru.gigagym.app.domain.format
@@ -60,6 +64,8 @@ import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.TextAction
 import ru.gigagym.app.ui.util.ConfirmDialog
+import ru.gigagym.app.ui.util.EditSetLogDialog
+import ru.gigagym.app.ui.util.FinishWorkoutDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
@@ -70,11 +76,30 @@ fun HistoryScreen(
     viewModel: HistoryViewModel,
     onBack: (() -> Unit)?,
     onOpenExercise: (Long) -> Unit,
+    onOpenWorkout: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<SessionUi?>(null) }
+    var editingMeta by remember { mutableStateOf<SessionUi?>(null) }
+    var editingSet by remember { mutableStateOf<SetLineUi?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     // Раскрытие карточки — чисто UI-состояние: при переключении дня оно сбрасывается.
     var expandedSessionId by rememberSaveable(state.selectedDate) { mutableStateOf<Long?>(null) }
+
+    fun handleRepeat(sessionId: Long) {
+        if (state.hasActiveSession) {
+            scope.launch { snackbar.showSnackbar("Уже идёт тренировка: сначала заверши текущую") }
+            return
+        }
+        viewModel.repeatSession(sessionId) { started ->
+            if (started) {
+                onOpenWorkout()
+            } else {
+                scope.launch { snackbar.showSnackbar("Не удалось повторить тренировку") }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -84,6 +109,7 @@ fun HistoryScreen(
                 onBack = onBack,
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         if (state.loading) {
@@ -180,6 +206,9 @@ fun HistoryScreen(
                                         if (expandedSessionId == session.id) null else session.id
                                 },
                                 onOpenExercise = onOpenExercise,
+                                onEditSet = { editingSet = it },
+                                onEditMeta = { editingMeta = session },
+                                onRepeat = { handleRepeat(session.id) },
                                 onDelete = { pendingDelete = session },
                             )
                         }
@@ -219,12 +248,49 @@ fun HistoryScreen(
                                     if (expandedSessionId == session.id) null else session.id
                             },
                             onOpenExercise = onOpenExercise,
+                            onEditSet = { editingSet = it },
+                            onEditMeta = { editingMeta = session },
+                            onRepeat = { handleRepeat(session.id) },
                             onDelete = { pendingDelete = session },
                         )
                     }
                 }
             }
         }
+    }
+
+    editingMeta?.let { session ->
+        FinishWorkoutDialog(
+            title = "Заметка и самочувствие",
+            confirmText = "Сохранить",
+            initialNote = session.note,
+            initialFeeling = session.feeling,
+            onDismiss = { editingMeta = null },
+            onConfirm = { note, feeling ->
+                viewModel.updateSessionMeta(session.id, note, feeling)
+                editingMeta = null
+            },
+        )
+    }
+
+    editingSet?.let { line ->
+        EditSetLogDialog(
+            initialWeightKg = line.weightKg,
+            initialReps = line.reps,
+            durationSeconds = line.durationSeconds,
+            distanceMeters = line.distanceMeters,
+            initialRir = line.rirLevel,
+            initialNote = line.note,
+            onDismiss = { editingSet = null },
+            onConfirm = { weight, reps, distance, rir, note ->
+                viewModel.updateSet(line.id, weight, reps, distance, rir, note)
+                editingSet = null
+            },
+            onDelete = {
+                viewModel.deleteSet(line.id)
+                editingSet = null
+            },
+        )
     }
 
     pendingDelete?.let { session ->
@@ -462,6 +528,9 @@ private fun SessionCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenExercise: (Long) -> Unit,
+    onEditSet: (SetLineUi) -> Unit,
+    onEditMeta: () -> Unit,
+    onRepeat: () -> Unit,
     onDelete: () -> Unit,
 ) {
     AppCard(onClick = onToggle) {
@@ -511,8 +580,18 @@ private fun SessionCard(
 
         if (expanded) {
             DividerLine(Modifier.padding(top = 12.dp, bottom = 4.dp))
+            Text(
+                text = "Нажми на подход, чтобы исправить вес или повторы",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
             session.exercises.forEach { exercise ->
-                ExerciseBlock(exercise = exercise, onOpenExercise = onOpenExercise)
+                ExerciseBlock(
+                    exercise = exercise,
+                    onOpenExercise = onOpenExercise,
+                    onEditSet = onEditSet,
+                )
             }
         }
 
@@ -521,21 +600,43 @@ private fun SessionCard(
                 .fillMaxWidth()
                 .padding(top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = if (expanded) "Свернуть" else "Подробнее",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (expanded) {
+                Text(
+                    text = "Заметка",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onEditMeta)
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                )
+                Text(
+                    text = "Повторить",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRepeat)
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (expanded) {
                 Text(
                     text = "Удалить",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onDelete)
-                        .padding(vertical = 14.dp, horizontal = 8.dp),
+                        .padding(vertical = 10.dp, horizontal = 6.dp),
                 )
             }
         }
@@ -546,6 +647,7 @@ private fun SessionCard(
 private fun ExerciseBlock(
     exercise: ExerciseResultUi,
     onOpenExercise: (Long) -> Unit,
+    onEditSet: (SetLineUi) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(
@@ -581,7 +683,9 @@ private fun ExerciseBlock(
             )
         }
 
-        exercise.working.forEach { line -> SetLine(line) }
+        exercise.working.forEach { line ->
+            SetLine(line = line, onClick = if (line.id > 0L) ({ onEditSet(line) }) else null)
+        }
 
         if (exercise.warmups.isNotEmpty()) {
             Text(
@@ -595,9 +699,13 @@ private fun ExerciseBlock(
 }
 
 @Composable
-private fun SetLine(line: SetLineUi) {
+private fun SetLine(line: SetLineUi, onClick: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(vertical = 4.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

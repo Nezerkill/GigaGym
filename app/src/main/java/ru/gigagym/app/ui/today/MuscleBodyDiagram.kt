@@ -4,18 +4,22 @@ import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -169,6 +173,16 @@ fun MuscleBodyDiagram(
             }
         }
 
+        if (heatmapSets != null) {
+            HeatmapLegend(
+                bodyFill = bodyFill,
+                heatLow = heatLow,
+                heatMid = heatMid,
+                heatHigh = heatHigh,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -179,10 +193,74 @@ fun MuscleBodyDiagram(
             items(groups, key = { it.name }) { group ->
                 val count = heatmapSets?.get(group)
                 val chipText = if (count != null) "${group.shortLabel} · $count" else group.shortLabel
+                val heatDotColor = count?.let {
+                    heatColorForSets(it, bodyFill, heatLow, heatMid, heatHigh)
+                }
                 FilterChip(
                     selected = selected == group,
                     onClick = { onSelect(group) },
+                    leadingIcon = heatDotColor?.let { dotColor ->
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(dotColor, CircleShape),
+                            )
+                        }
+                    },
                     label = { Text(chipText) },
+                )
+            }
+        }
+    }
+}
+
+private fun heatColorForSets(
+    sets: Int,
+    bodyFill: Color,
+    heatLow: Color,
+    heatMid: Color,
+    heatHigh: Color,
+): Color = when {
+    sets >= 12 -> heatHigh
+    sets >= 6 -> heatMid
+    sets >= 1 -> heatLow
+    else -> bodyFill
+}
+
+@Composable
+private fun HeatmapLegend(
+    bodyFill: Color,
+    heatLow: Color,
+    heatMid: Color,
+    heatHigh: Color,
+    modifier: Modifier = Modifier,
+) {
+    val entries = listOf(
+        bodyFill to "0",
+        heatLow to "1–5",
+        heatMid to "6–11",
+        heatHigh to "12+ подх.",
+    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        entries.forEach { (color, label) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .background(color, CircleShape),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -232,12 +310,7 @@ private fun DrawScope.drawFigure(
                 part.slug == "hair" -> hairFill
                 heatmapSets != null && part.group != null -> {
                     val sets = heatmapSets[part.group] ?: 0
-                    when {
-                        sets >= 12 -> heatHigh
-                        sets >= 6 -> heatMid
-                        sets >= 1 -> heatLow
-                        else -> bodyFill
-                    }
+                    heatColorForSets(sets, bodyFill, heatLow, heatMid, heatHigh)
                 }
                 else -> bodyFill
             }

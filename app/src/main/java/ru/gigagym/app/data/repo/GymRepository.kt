@@ -70,6 +70,8 @@ class GymRepository(
     private val nutritionDao = db.nutritionDao()
     private val foodProductDao = db.foodProductDao()
     private val progressPhotoDao = db.progressPhotoDao()
+    private val goalStore = GoalStore(db, ::notifyChanged)
+    private val nutritionStore = NutritionStore(db, ::notifyChanged)
     internal val seedMutex = Mutex()
     private val painToggleMutex = Mutex()
 
@@ -90,118 +92,58 @@ class GymRepository(
     val activeSession: Flow<SessionWithData?> = sessionDao.observeActive()
     val bodyWeights = metricsDao.observeWeights()
     val cardio = metricsDao.observeCardio()
-    val goals: Flow<List<GoalEntity>> = goalDao.observeGoals()
-    val goalsWithCriteria: Flow<List<GoalWithCriteria>> = goalDao.observeGoalsWithCriteria()
+    val goals: Flow<List<GoalEntity>> = goalStore.goals
+    val goalsWithCriteria: Flow<List<GoalWithCriteria>> = goalStore.goalsWithCriteria
     val measurements: Flow<List<BodyMeasurementEntity>> = bodyMeasurementDao.observeAll()
-    val goalTests: Flow<List<GoalTestEntity>> = goalDao.observeAllTests()
-    val allNutrition: Flow<List<NutritionEntryEntity>> = nutritionDao.observeAll()
-    val foodProducts: Flow<List<FoodProductEntity>> = foodProductDao.observeAll()
+    val goalTests: Flow<List<GoalTestEntity>> = goalStore.goalTests
+    val allNutrition: Flow<List<NutritionEntryEntity>> = nutritionStore.allNutrition
+    val foodProducts: Flow<List<FoodProductEntity>> = nutritionStore.foodProducts
     val progressPhotos: Flow<List<ProgressPhotoEntity>> = progressPhotoDao.observeAll()
 
-    fun goalWithCriteria(id: Long): Flow<GoalWithCriteria?> = goalDao.observeGoalWithCriteria(id)
-    suspend fun goalWithCriteriaOnce(id: Long): GoalWithCriteria? = goalDao.goalWithCriteriaOnce(id)
-    suspend fun goalsOnce(): List<GoalEntity> = goalDao.goalsOnce()
+    fun goalWithCriteria(id: Long): Flow<GoalWithCriteria?> = goalStore.goalWithCriteria(id)
+    suspend fun goalWithCriteriaOnce(id: Long): GoalWithCriteria? = goalStore.goalWithCriteriaOnce(id)
+    suspend fun goalsOnce(): List<GoalEntity> = goalStore.goalsOnce()
 
     /**
      * Updates only the review date so a concurrent status transition cannot be
      * overwritten by a stale full-row upsert.
      */
-    suspend fun markGoalReviewed(goalId: Long, epochDay: Long): Boolean {
-        val updated = goalDao.updateReviewDate(goalId, epochDay) > 0
-        if (updated) notifyChanged()
-        return updated
-    }
+    suspend fun markGoalReviewed(goalId: Long, epochDay: Long): Boolean =
+        goalStore.markReviewed(goalId, epochDay)
 
-    suspend fun saveGoal(goal: GoalEntity): Long {
-        val id = goalDao.upsertGoal(goal)
-        notifyChanged()
-        // @Upsert возвращает -1 при UPDATE: отдаём id самой сущности.
-        return if (id > 0) id else goal.id
-    }
+    suspend fun saveGoal(goal: GoalEntity): Long = goalStore.saveGoal(goal)
 
     /**
      * Replaces a goal and its complete criterion set as one database transaction.
      * Criterion IDs are accepted only when they already belong to this goal.
      */
-    suspend fun saveGoalWithCriteria(goal: GoalEntity, criteria: List<GoalCriterionEntity>): Long {
-        val id = db.withTransaction {
-            val previous = if (goal.id > 0) goalDao.goalWithCriteriaOnce(goal.id) else null
-            val savedGoalId = goalDao.upsertGoal(goal).takeIf { goal.id <= 0 } ?: goal.id
-            val ownedIds = previous?.criteria?.mapTo(mutableSetOf()) { it.id }.orEmpty()
-            val retainedIds = criteria.mapNotNull { it.id.takeIf(ownedIds::contains) }.toSet()
-            previous?.criteria.orEmpty()
-                .filterNot { it.id in retainedIds }
-                .forEach { goalDao.deleteCriterionForGoal(it.id, savedGoalId) }
-            criteria.forEach { criterion ->
-                val safeId = criterion.id.takeIf(ownedIds::contains) ?: 0L
-                goalDao.upsertCriterion(criterion.copy(id = safeId, goalId = savedGoalId))
-            }
-            savedGoalId
-        }
-        notifyChanged()
-        return id
-    }
+    suspend fun saveGoalWithCriteria(goal: GoalEntity, criteria: List<GoalCriterionEntity>): Long =
+        goalStore.saveGoalWithCriteria(goal, criteria)
 
-    suspend fun saveGoalCriterion(criterion: GoalCriterionEntity): Long {
-        val id = goalDao.upsertCriterion(criterion)
-        notifyChanged()
-        return if (id > 0) id else criterion.id
-    }
+    suspend fun saveGoalCriterion(criterion: GoalCriterionEntity): Long =
+        goalStore.saveCriterion(criterion)
 
-    suspend fun deleteGoalCriterion(id: Long) {
-        goalDao.deleteCriterion(id)
-        notifyChanged()
-    }
+    suspend fun deleteGoalCriterion(id: Long) = goalStore.deleteCriterion(id)
 
-    suspend fun deleteGoal(id: Long) {
-        db.withTransaction { goalDao.deleteGoal(id) }
-        notifyChanged()
-    }
+    suspend fun deleteGoal(id: Long) = goalStore.deleteGoal(id)
 
     /** Change status and append its event atomically; repeated requests are no-ops. */
-    suspend fun transitionGoalStatus(goalId: Long, status: String, epochDay: Long): Boolean {
-        val changed = db.withTransaction {
-            val goal = goalDao.goalWithCriteriaOnce(goalId)?.goal ?: return@withTransaction false
-            if (goal.status == status) return@withTransaction false
-            goalDao.upsertGoal(
-                goal.copy(
-                    status = status,
-                    achievedAtEpochDay = if (status == "ACHIEVED") epochDay else goal.achievedAtEpochDay,
-                    lastReviewedEpochDay = if (status == "ACTIVE") epochDay else goal.lastReviewedEpochDay,
-                ),
-            )
-            goalDao.insertStatusHistory(
-                GoalStatusHistoryEntity(goalId = goalId, status = status, epochDay = epochDay),
-            )
-            true
-        }
-        if (changed) notifyChanged()
-        return changed
-    }
+    suspend fun transitionGoalStatus(goalId: Long, status: String, epochDay: Long): Boolean =
+        goalStore.transitionStatus(goalId, status, epochDay)
 
-    suspend fun saveGoalTest(test: GoalTestEntity): Long {
-        val id = goalDao.upsertTest(test)
-        notifyChanged()
-        return if (id > 0) id else test.id
-    }
+    suspend fun saveGoalTest(test: GoalTestEntity): Long = goalStore.saveTest(test)
 
     fun testsForCriterion(criterionId: Long): Flow<List<GoalTestEntity>> =
-        goalDao.observeTestsForCriterion(criterionId)
+        goalStore.testsForCriterion(criterionId)
 
-    suspend fun deleteGoalTest(id: Long) {
-        goalDao.deleteTest(id)
-        notifyChanged()
-    }
+    suspend fun deleteGoalTest(id: Long) = goalStore.deleteTest(id)
 
     /** Inserts history rows rather than upserting: repeated status/date events are meaningful. */
-    suspend fun recordGoalStatus(history: GoalStatusHistoryEntity): Long {
-        val id = goalDao.insertStatusHistory(history)
-        notifyChanged()
-        return id
-    }
+    suspend fun recordGoalStatus(history: GoalStatusHistoryEntity): Long =
+        goalStore.recordStatus(history)
 
     suspend fun goalStatusHistory(goalId: Long): List<GoalStatusHistoryEntity> =
-        goalDao.statusHistory(goalId)
+        goalStore.statusHistory(goalId)
 
     suspend fun upsertBodyMeasurement(measurement: BodyMeasurementEntity): Long =
         saveBodyMeasurement(measurement)
@@ -778,6 +720,68 @@ class GymRepository(
         return sessionId
     }
 
+    /**
+     * Запускает новую тренировку по составу прошлой сессии из истории.
+     * Возвращает null, если уже идёт активная тренировка или исходная сессия не найдена.
+     */
+    suspend fun startSessionFromSession(
+        sourceSessionId: Long,
+        date: LocalDate = LocalDate.now(),
+    ): Long? {
+        val startedAt = date.atTime(java.time.LocalTime.now())
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val createdId = db.withTransaction {
+            if (sessionDao.activeOnce() != null) return@withTransaction null
+            val source = sessionDao.withData(sourceSessionId) ?: return@withTransaction null
+            val id = sessionDao.upsertSession(
+                SessionEntity(
+                    startedAt = startedAt,
+                    templateId = source.session.templateId,
+                    title = source.session.title,
+                    dayOfWeek = source.session.dayOfWeek,
+                ),
+            )
+            val planned = source.orderedExercises.filterNot { it.isSkipped }
+            if (planned.isNotEmpty()) {
+                planned.distinctBy { it.exerciseId }.forEachIndexed { index, item ->
+                    sessionDao.upsertSessionExercise(
+                        SessionExerciseEntity(
+                            sessionId = id,
+                            exerciseId = item.exerciseId,
+                            sortOrder = index,
+                            plannedSets = item.plannedSets,
+                            repMin = item.repMin,
+                            repMax = item.repMax,
+                            note = item.note,
+                            supersetGroup = item.supersetGroup,
+                        ),
+                    )
+                }
+            } else {
+                source.workingSets.map { it.exerciseId }.distinct().forEachIndexed { index, exId ->
+                    val exercise = exerciseDao.byId(exId) ?: return@forEachIndexed
+                    val setsCount = source.workingSets.count { it.exerciseId == exId }.coerceAtLeast(1)
+                    sessionDao.upsertSessionExercise(
+                        SessionExerciseEntity(
+                            sessionId = id,
+                            exerciseId = exId,
+                            sortOrder = index,
+                            plannedSets = setsCount,
+                            repMin = exercise.repMin,
+                            repMax = exercise.repMax,
+                        ),
+                    )
+                }
+            }
+            id
+        }
+        if (createdId != null) {
+            notifyChanged()
+            notifySessionActivity()
+        }
+        return createdId
+    }
+
     suspend fun addExerciseToSession(sessionId: Long, exerciseId: Long, supersetGroup: Int? = null) {
         val added = db.withTransaction {
             val plan = sessionDao.withData(sessionId)?.sessionExercises.orEmpty()
@@ -1004,6 +1008,13 @@ class GymRepository(
         sessionDao.upsertSession(session.copy(note = note))
     }
 
+    /** Обновляет заметку и самочувствие завершённой (или активной) тренировки. */
+    suspend fun updateSessionMeta(sessionId: Long, note: String, feeling: String) {
+        val session = sessionDao.withData(sessionId)?.session ?: return
+        sessionDao.upsertSession(session.copy(note = note.trim(), feeling = feeling.trim()))
+        notifyChanged()
+    }
+
     suspend fun deleteSession(id: Long) {
         sessionDao.deleteSession(id)
         notifyChanged()
@@ -1011,86 +1022,68 @@ class GymRepository(
 
     suspend fun sessionById(id: Long): SessionWithData? = sessionDao.withData(id)
 
+    /** Предыдущая завершённая тренировка того же шаблона (или названия) до указанной сессии. */
+    suspend fun previousSimilarSession(session: SessionEntity): SessionWithData? {
+        val byTemplate = session.templateId?.let { templateId ->
+            sessionDao.previousFinishedByTemplate(
+                templateId = templateId,
+                excludeSessionId = session.id,
+                beforeStartedAt = session.startedAt,
+            )
+        }
+        return byTemplate ?: sessionDao.previousFinishedByTitle(
+            title = session.title,
+            excludeSessionId = session.id,
+            beforeStartedAt = session.startedAt,
+        )
+    }
+
+    /** Рабочие подходы прошлых завершённых тренировок только по выбранным упражнениям. */
+    suspend fun historicalWorkingSetsForExercises(
+        exerciseIds: List<Long>,
+        excludeSessionId: Long,
+    ): List<SetLogEntity> {
+        if (exerciseIds.isEmpty()) return emptyList()
+        return sessionDao.historicalWorkingSetsForExercises(exerciseIds, excludeSessionId)
+    }
+
     // ---------------------------------------------------------- питание
 
     fun nutritionEntries(epochDay: Long): Flow<List<NutritionEntryEntity>> =
-        nutritionDao.observeDay(epochDay)
+        nutritionStore.entries(epochDay)
 
     fun nutritionRange(fromDay: Long, toDay: Long): Flow<List<NutritionEntryEntity>> =
-        nutritionDao.observeRange(fromDay, toDay)
+        nutritionStore.range(fromDay, toDay)
 
     suspend fun nutritionEntriesOnce(epochDay: Long): List<NutritionEntryEntity> =
-        nutritionDao.dayOnce(epochDay)
+        nutritionStore.entriesOnce(epochDay)
 
-    suspend fun addNutritionEntry(entry: NutritionEntryEntity): Long {
-        val id = nutritionDao.upsert(entry)
-        notifyChanged()
-        return if (id > 0) id else entry.id
-    }
+    suspend fun addNutritionEntry(entry: NutritionEntryEntity): Long =
+        nutritionStore.addEntry(entry)
 
-    suspend fun updateNutritionEntry(entry: NutritionEntryEntity): Long {
-        val id = nutritionDao.upsert(entry)
-        notifyChanged()
-        return if (id > 0) id else entry.id
-    }
+    suspend fun updateNutritionEntry(entry: NutritionEntryEntity): Long =
+        nutritionStore.updateEntry(entry)
 
     /** Копирует все записи питания (или один приём пищи) с одного дня на другой. */
     suspend fun copyNutritionDay(
         fromEpochDay: Long,
         toEpochDay: Long,
         mealFilter: String? = null,
-    ): Int {
-        if (fromEpochDay == toEpochDay) return 0
-        val copied = db.withTransaction {
-            val source = nutritionDao.dayOnce(fromEpochDay)
-                .filter { mealFilter == null || it.meal == mealFilter }
-            val now = System.currentTimeMillis()
-            source.forEachIndexed { index, entry ->
-                nutritionDao.upsert(
-                    entry.copy(
-                        id = 0,
-                        epochDay = toEpochDay,
-                        createdAt = now + index,
-                    ),
-                )
-            }
-            source.size
-        }
-        if (copied > 0) notifyChanged()
-        return copied
-    }
+    ): Int = nutritionStore.copyDay(fromEpochDay, toEpochDay, mealFilter)
 
-    suspend fun deleteNutritionEntry(id: Long) {
-        nutritionDao.delete(id)
-        notifyChanged()
-    }
+    suspend fun deleteNutritionEntry(id: Long) = nutritionStore.deleteEntry(id)
 
-    suspend fun clearNutrition() {
-        nutritionDao.clear()
-        notifyChanged()
-    }
+    suspend fun clearNutrition() = nutritionStore.clear()
 
     // ---------------------------------------------------------- кэш продуктов
 
     suspend fun foodProductByBarcode(barcode: String): FoodProductEntity? =
-        foodProductDao.byBarcode(barcode.trim())
+        nutritionStore.productByBarcode(barcode)
 
-    suspend fun saveFoodProduct(product: FoodProductEntity): Long {
-        val barcode = product.barcode.trim()
-        val id = db.withTransaction {
-            val existing = foodProductDao.byBarcode(barcode)
-            val saved = foodProductDao.upsert(
-                product.copy(
-                    id = existing?.id ?: 0L,
-                    barcode = barcode,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            )
-            if (saved > 0) saved else (existing?.id ?: 0L)
-        }
-        notifyChanged()
-        return id
-    }
+    suspend fun deleteFoodProduct(id: Long) = nutritionStore.deleteProduct(id)
+
+    suspend fun saveFoodProduct(product: FoodProductEntity): Long =
+        nutritionStore.saveProduct(product)
 
     // ---------------------------------------------------------- фото прогресса
 

@@ -23,21 +23,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.first
-import ru.gigagym.app.data.db.entity.ExerciseEntity
-import ru.gigagym.app.data.db.entity.SetLogEntity
-import ru.gigagym.app.data.db.relation.SessionWithData
-import ru.gigagym.app.data.repo.HistoryMapper
-import ru.gigagym.app.domain.Metrics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.gigagym.app.domain.format
-import ru.gigagym.app.domain.model.WorkSet
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
 import ru.gigagym.app.ui.components.EmptyState
@@ -46,99 +37,22 @@ import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.components.StatTile
-import ru.gigagym.app.ui.rememberAppContainer
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private data class ExerciseSummary(
-    val exerciseId: Long,
-    val name: String,
-    val summary: String,
-    val volumeKg: Double,
-    val sets: Int,
-    val record: Boolean,
-)
-
-private data class SummaryData(
-    val session: SessionWithData,
-    val exercises: List<ExerciseSummary>,
-    val skipped: List<Pair<Long, String>>,
-    val durationMinutes: Int,
-    val volumeKg: Double,
-    val workingSets: Int,
-    val records: Int,
-)
-
-private sealed interface SummaryLoadState {
-    data object Loading : SummaryLoadState
-    data object NotFound : SummaryLoadState
-    data class Ready(val data: SummaryData) : SummaryLoadState
-}
 
 @Composable
 fun WorkoutSummaryScreen(
-    sessionId: Long,
+    viewModel: WorkoutSummaryViewModel,
     onDone: () -> Unit,
     onOpenHistory: () -> Unit,
 ) {
-    val container = rememberAppContainer()
+    val loadState by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val loadState by produceState<SummaryLoadState>(initialValue = SummaryLoadState.Loading, key1 = sessionId) {
-        // produceState по умолчанию живёт на главном потоке, а здесь разбирается
-        // вся история тренировок — уводим расчёт на Default, чтобы не морозить UI.
-        value = withContext(Dispatchers.Default) {
-            val session = container.repository.sessionById(sessionId)
-                ?: return@withContext SummaryLoadState.NotFound
-            val catalog = container.repository.exercisesOnce().associateBy { it.id }
-            val allSessions = container.repository.sessions.first()
-            val otherSessions = allSessions.filter {
-                it.session.id != sessionId && it.session.finishedAt != null
-            }
-            val oldByExercise = HistoryMapper.byExercise(
-                otherSessions,
-                catalog.values.filter { it.isTimed }.map { it.id }.toSet(),
-            )
-
-            val working = session.workingSets
-            val byExercise = working.groupBy { it.exerciseId }
-            val rows = byExercise.map { (exerciseId, sets) ->
-                val exercise = catalog[exerciseId]
-                val domainSets = sets.map { HistoryMapper.toWorkSet(it, exercise?.isTimed == true) }
-                val bestE1 = Metrics.bestE1rm(domainSets) ?: 0.0
-                val old = Metrics.exerciseRecord(exerciseId, oldByExercise[exerciseId].orEmpty())
-                ExerciseSummary(
-                    exerciseId = exerciseId,
-                    name = exercise?.name ?: "Удалённое упражнение",
-                    summary = HistoryMapper.summary(domainSets),
-                    volumeKg = Metrics.volumeKg(domainSets),
-                    sets = sets.size,
-                    record = exercise?.isTimed != true && bestE1 > 0.0 &&
-                        (old == null || bestE1 > old.bestE1rmKg + 0.001),
-                )
-            }.sortedBy { it.name }
-
-            SummaryLoadState.Ready(
-                SummaryData(
-                    session = session,
-                    exercises = rows,
-                    skipped = session.sessionExercises
-                        .filter { it.isSkipped }
-                        .map { it.id to (catalog[it.exerciseId]?.name ?: "Удалённое упражнение") },
-                    durationMinutes = Metrics.sessionDurationMinutes(
-                        session.session.startedAt,
-                        session.session.finishedAt,
-                    ),
-                    volumeKg = rows.sumOf { it.volumeKg },
-                    workingSets = working.size,
-                    records = rows.count { it.record },
-                ),
-            )
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -213,6 +127,20 @@ fun WorkoutSummaryScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    summary.comparison?.let { comp ->
+                        Spacer(Modifier.height(12.dp))
+                        val sign = if (comp.deltaVolumeKg >= 0) "+" else "−"
+                        val pctPart = comp.deltaPercent?.let { pct ->
+                            val pctSign = if (pct >= 0) "+" else "−"
+                            " ($pctSign${abs(pct)}%)"
+                        }.orEmpty()
+                        Text(
+                            "Сравнение с ${Dates.short(comp.date)}: $sign${abs(comp.deltaVolumeKg).format()} кг$pctPart",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                     if (summary.records > 0) {
                         Spacer(Modifier.height(12.dp))
                         Text(
@@ -258,8 +186,12 @@ fun WorkoutSummaryScreen(
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.name, style = MaterialTheme.typography.titleMedium)
+                            val deltaLabel = item.volumeDeltaKg?.takeIf { abs(it) >= 0.5 }?.let { delta ->
+                                val sign = if (delta > 0) "+" else "−"
+                                " ($sign${abs(delta).format()} кг)"
+                            }.orEmpty()
                             Text(
-                                "${item.sets} подх. · ${item.volumeKg.format()} кг объёма",
+                                "${item.sets} подх. · ${item.volumeKg.format()} кг объёма$deltaLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

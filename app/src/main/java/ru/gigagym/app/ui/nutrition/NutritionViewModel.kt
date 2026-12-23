@@ -27,6 +27,8 @@ import ru.gigagym.app.domain.NutritionGoalMode
 import ru.gigagym.app.domain.NutritionLogic
 import ru.gigagym.app.domain.RecentFoodItem
 import java.time.LocalDate
+import java.util.UUID
+import kotlin.math.roundToInt
 
 @Immutable
 data class NutritionUiState(
@@ -43,6 +45,7 @@ data class NutritionUiState(
     val fatTarget: Int = 70,
     val carbsTarget: Int = 250,
     val recentFoods: List<RecentFoodItem> = emptyList(),
+    val savedProducts: List<FoodProductEntity> = emptyList(),
     val hasPreviousDayEntries: Boolean = false,
     val latestBodyWeightKg: Double? = null,
 )
@@ -88,9 +91,10 @@ class NutritionViewModel(
             repository.nutritionEntries(day.toEpochDay()).map { entries -> day to entries }
         },
         repository.allNutrition,
+        repository.foodProducts,
         repository.bodyWeights,
         settings.state,
-    ) { (day, entries), allEntries, weights, settingsState ->
+    ) { (day, entries), allEntries, products, weights, settingsState ->
         val prevDay = day.minusDays(1).toEpochDay()
         NutritionUiState(
             loading = false,
@@ -106,6 +110,7 @@ class NutritionViewModel(
             fatTarget = settingsState.nutritionFatTarget,
             carbsTarget = settingsState.nutritionCarbsTarget,
             recentFoods = NutritionLogic.extractRecentFoods(allEntries, limit = 10),
+            savedProducts = products,
             hasPreviousDayEntries = allEntries.any { it.epochDay == prevDay },
             latestBodyWeightKg = weights.lastOrNull()?.kg,
         )
@@ -174,9 +179,15 @@ class NutritionViewModel(
         proteinG: Double,
         fatG: Double,
         carbsG: Double,
+        saveAsProduct: Boolean = false,
     ) {
         val cleanName = name.trim().take(120)
         if (cleanName.isBlank()) return
+        val safeGrams = grams.coerceIn(0.0, 10_000.0)
+        val safeKcal = kcal.coerceIn(0, 20_000)
+        val safeProtein = proteinG.coerceIn(0.0, 2_000.0)
+        val safeFat = fatG.coerceIn(0.0, 2_000.0)
+        val safeCarbs = carbsG.coerceIn(0.0, 2_000.0)
         val epochDay = selectedDay.value.toEpochDay()
         viewModelScope.launch {
             repository.addNutritionEntry(
@@ -184,15 +195,85 @@ class NutritionViewModel(
                     epochDay = epochDay,
                     meal = meal,
                     name = cleanName,
-                    grams = grams.coerceIn(0.0, 10_000.0),
-                    kcal = kcal.coerceIn(0, 20_000),
-                    proteinG = proteinG.coerceIn(0.0, 2_000.0),
-                    fatG = fatG.coerceIn(0.0, 2_000.0),
-                    carbsG = carbsG.coerceIn(0.0, 2_000.0),
+                    grams = safeGrams,
+                    kcal = safeKcal,
+                    proteinG = safeProtein,
+                    fatG = safeFat,
+                    carbsG = safeCarbs,
                     createdAt = System.currentTimeMillis(),
                 ),
             )
+            if (saveAsProduct && safeGrams > 0.0) {
+                val factor = 100.0 / safeGrams
+                repository.saveFoodProduct(
+                    FoodProductEntity(
+                        barcode = "$CUSTOM_PRODUCT_PREFIX${UUID.randomUUID()}",
+                        name = cleanName,
+                        brand = "",
+                        kcalPer100g = (safeKcal * factor).roundToInt().coerceIn(0, 2_000),
+                        proteinPer100g = (safeProtein * factor).coerceIn(0.0, 100.0),
+                        fatPer100g = (safeFat * factor).coerceIn(0.0, 100.0),
+                        carbsPer100g = (safeCarbs * factor).coerceIn(0.0, 100.0),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
         }
+    }
+
+    /** Сохраняет свой продукт на 100 г и при желании сразу добавляет порцию в дневник. */
+    fun saveCustomFoodProduct(
+        name: String,
+        brand: String,
+        kcalPer100g: Int,
+        proteinPer100g: Double,
+        fatPer100g: Double,
+        carbsPer100g: Double,
+        portionGrams: Double? = null,
+        meal: String = "BREAKFAST",
+    ) {
+        val cleanName = name.trim().take(120)
+        if (cleanName.isBlank()) return
+        val product = FoodProductEntity(
+            barcode = "$CUSTOM_PRODUCT_PREFIX${UUID.randomUUID()}",
+            name = cleanName,
+            brand = brand.trim().take(80),
+            kcalPer100g = kcalPer100g.coerceIn(0, 2_000),
+            proteinPer100g = proteinPer100g.coerceIn(0.0, 100.0),
+            fatPer100g = fatPer100g.coerceIn(0.0, 100.0),
+            carbsPer100g = carbsPer100g.coerceIn(0.0, 100.0),
+            updatedAt = System.currentTimeMillis(),
+        )
+        viewModelScope.launch {
+            repository.saveFoodProduct(product)
+            if (portionGrams != null && portionGrams > 0.0) {
+                val scaled = NutritionLogic.scaleProductForGrams(product, portionGrams)
+                val displayName = if (product.brand.isNotBlank()) "${product.name} (${product.brand})" else product.name
+                repository.addNutritionEntry(
+                    NutritionEntryEntity(
+                        epochDay = selectedDay.value.toEpochDay(),
+                        meal = meal,
+                        name = displayName,
+                        grams = scaled.grams,
+                        kcal = scaled.kcal,
+                        proteinG = scaled.proteinG,
+                        fatG = scaled.fatG,
+                        carbsG = scaled.carbsG,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Добавляет сохранённый продукт (свой или отсканированный) с пересчётом КБЖУ по граммам. */
+    fun addFromSavedProduct(product: FoodProductEntity, grams: Double, meal: String) {
+        addFromBarcodeProduct(product, grams, meal)
+    }
+
+    /** Удаляет сохранённый продукт из справочника «Мои продукты». */
+    fun deleteSavedProduct(id: Long) {
+        viewModelScope.launch { repository.deleteFoodProduct(id) }
     }
 
     /** Обновляет существующую запись дневника питания. */
@@ -357,6 +438,8 @@ class NutritionViewModel(
     }
 
     companion object {
+        const val CUSTOM_PRODUCT_PREFIX = "custom:"
+
         /** Приёмы пищи в порядке дня. */
         val meals: List<Pair<String, String>> = listOf(
             "BREAKFAST" to "Завтрак",

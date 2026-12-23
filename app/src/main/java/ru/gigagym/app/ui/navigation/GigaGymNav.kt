@@ -67,6 +67,7 @@ import ru.gigagym.app.ui.today.TodayScreen
 import ru.gigagym.app.ui.today.TodayViewModel
 import ru.gigagym.app.ui.workout.WorkoutScreen
 import ru.gigagym.app.ui.workout.WorkoutSummaryScreen
+import ru.gigagym.app.ui.workout.WorkoutSummaryViewModel
 import ru.gigagym.app.ui.workout.WorkoutViewModel
 import java.time.LocalDate
 
@@ -347,8 +348,13 @@ fun GigaGymNav(
                 arguments = listOf(navArgument("sessionId") { type = NavType.LongType }),
             ) { entry ->
                 val sessionId = entry.arguments?.getLong("sessionId") ?: 0L
+                val viewModel: WorkoutSummaryViewModel = viewModel(
+                    factory = appViewModelFactory {
+                        WorkoutSummaryViewModel(container.repository, sessionId)
+                    },
+                )
                 WorkoutSummaryScreen(
-                    sessionId = sessionId,
+                    viewModel = viewModel,
                     onDone = {
                         if (!navController.popBackStack(Routes.TODAY, inclusive = false)) {
                             navController.navigate(Routes.TODAY) { launchSingleTop = true }
@@ -379,6 +385,7 @@ fun GigaGymNav(
                     // когда история открыта из карточки упражнения.
                     onBack = if (focusId >= 0) ({ backOrHome() }) else null,
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
+                    onOpenWorkout = { navController.navigate(Routes.WORKOUT) { launchSingleTop = true } },
                 )
             }
 

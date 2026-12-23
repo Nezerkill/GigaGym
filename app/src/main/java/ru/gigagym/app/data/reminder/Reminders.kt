@@ -26,6 +26,8 @@ import ru.gigagym.app.GigaGymApp
 import ru.gigagym.app.MainActivity
 import ru.gigagym.app.R
 import ru.gigagym.app.data.db.entity.GoalEntity
+import ru.gigagym.app.data.db.entity.SetLogEntity
+import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.settings.AppSettings
 import java.time.LocalDate
@@ -521,38 +523,151 @@ class RestTimerController(
     }
 }
 
+/** Последний рабочий подход активной сессии, который можно быстро повторить из шторки. */
+internal fun lastRepeatableSet(session: SessionWithData): SetLogEntity? {
+    val activeExerciseIds = session.sessionExercises
+        .filterNot { it.isSkipped }
+        .mapTo(mutableSetOf()) { it.id }
+    return session.workingSets
+        .filter { set ->
+            val seId = set.sessionExerciseId
+            seId == null || seId in activeExerciseIds
+        }
+        .maxWithOrNull(compareBy<SetLogEntity>({ it.loggedAt }, { it.id }))
+}
+
 /**
  * Постоянное уведомление активной тренировки: видно и вне экрана, обновляется
- * по прогрессу подходов. Это обычное ongoing-уведомление, а не foreground
- * service: после смерти процесса оно остаётся, но перестаёт обновляться.
+ * по прогрессу подходов. Поддерживает быстрые действия прямо из шторки:
+ * повтор последнего подхода («+1 подход») и завершение тренировки.
  */
 class WorkoutStatusNotifier(private val context: Context) {
 
     @SuppressLint("MissingPermission") // canPost() проверяет POST_NOTIFICATIONS и настройки канала.
-    fun show(title: String, text: String) {
+    fun show(title: String, text: String, canRepeatLastSet: Boolean = false) {
         if (!NotificationChannels.canPost(context)) return
-        NotificationManagerCompat.from(context).notify(
-            NOTIFICATION_WORKOUT,
-            NotificationCompat.Builder(context, NotificationChannels.WORKOUT_STATUS)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setContentIntent(openWorkoutIntent(context))
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setSilent(true)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setCategory(NotificationCompat.CATEGORY_WORKOUT)
-                .build(),
-        )
+        val builder = NotificationCompat.Builder(context, NotificationChannels.WORKOUT_STATUS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openWorkoutIntent(context))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_WORKOUT)
+        if (canRepeatLastSet) {
+            builder.addAction(0, "+1 подход", repeatSetIntent(context))
+        }
+        builder.addAction(0, "Завершить", finishWorkoutIntent(context))
+        NotificationManagerCompat.from(context).notify(NOTIFICATION_WORKOUT, builder.build())
     }
 
     fun hide() {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_WORKOUT)
     }
 
-    private companion object {
-        const val NOTIFICATION_WORKOUT = 2003
+    private fun repeatSetIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        REQ_WORKOUT_REPEAT,
+        Intent(context, WorkoutNotificationActionReceiver::class.java)
+            .setAction(ACTION_WORKOUT_REPEAT_SET),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun finishWorkoutIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        REQ_WORKOUT_FINISH,
+        Intent(context, WorkoutNotificationActionReceiver::class.java)
+            .setAction(ACTION_WORKOUT_FINISH),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    companion object {
+        const val ACTION_WORKOUT_REPEAT_SET = "ru.gigagym.app.WORKOUT_REPEAT_SET"
+        const val ACTION_WORKOUT_FINISH = "ru.gigagym.app.WORKOUT_FINISH"
+        private const val REQ_WORKOUT_REPEAT = 2010
+        private const val REQ_WORKOUT_FINISH = 2011
+        private const val NOTIFICATION_WORKOUT = 2003
+    }
+}
+
+/** Обрабатывает быстрые кнопки из уведомления активной тренировки («+1 подход», «Завершить»). */
+class WorkoutNotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action != WorkoutStatusNotifier.ACTION_WORKOUT_REPEAT_SET &&
+            action != WorkoutStatusNotifier.ACTION_WORKOUT_FINISH
+        ) {
+            return
+        }
+        val pending = goAsync()
+        val app = context.applicationContext as GigaGymApp
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                when (action) {
+                    WorkoutStatusNotifier.ACTION_WORKOUT_REPEAT_SET -> {
+                        val active = app.container.repository.activeSessionOnce() ?: return@launch
+                        val last = lastRepeatableSet(active) ?: return@launch
+                        val nextNumber = active.workingSets.count {
+                            it.sessionExerciseId == last.sessionExerciseId && it.exerciseId == last.exerciseId
+                        } + 1
+                        app.container.repository.logSet(
+                            sessionId = active.session.id,
+                            sessionExerciseId = last.sessionExerciseId,
+                            exerciseId = last.exerciseId,
+                            setNumber = nextNumber,
+                            weightKg = last.weightKg,
+                            reps = last.reps,
+                            rir = last.rir,
+                            isWarmup = false,
+                            durationSeconds = last.durationSeconds,
+                            distanceMeters = last.distanceMeters,
+                        )
+                        val planned = active.sessionExercises
+                            .filterNot { it.isSkipped }
+                            .sumOf { it.plannedSets }
+                        val done = active.workingSets.size + 1
+                        app.container.workoutNotifier.show(
+                            title = active.session.title.ifBlank { "Тренировка" },
+                            text = "Подходов: $done из $planned",
+                            canRepeatLastSet = true,
+                        )
+                        if (done < planned) {
+                            val exercise = app.container.repository.exerciseById(last.exerciseId)
+                            app.container.restTimer.start(
+                                seconds = exercise?.restSeconds ?: 90,
+                                exerciseName = exercise?.name.orEmpty(),
+                            )
+                        }
+                    }
+
+                    WorkoutStatusNotifier.ACTION_WORKOUT_FINISH -> {
+                        val active = app.container.repository.activeSessionOnce()
+                        if (active != null) {
+                            val kept = app.container.repository.finishSession(
+                                sessionId = active.session.id,
+                                note = active.session.note,
+                                feeling = active.session.feeling,
+                            )
+                            app.container.restTimer.skip()
+                            app.container.workoutNotifier.hide()
+                            if (kept && app.container.settings.current.healthAutoExport) {
+                                runCatching { app.container.health.exportIfGranted() }
+                            }
+                        } else {
+                            app.container.workoutNotifier.hide()
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("WorkoutNotifAction", "Failed to process workout notification action $action", failure)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }
 

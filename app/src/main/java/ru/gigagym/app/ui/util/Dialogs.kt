@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.util.Dates
 import java.time.LocalDate
@@ -42,13 +45,17 @@ import java.time.LocalDate
 fun FinishWorkoutDialog(
     onDismiss: () -> Unit,
     onConfirm: (note: String, feeling: String) -> Unit,
+    title: String = "Завершить тренировку",
+    confirmText: String = "Завершить",
+    initialNote: String = "",
+    initialFeeling: String = "",
 ) {
-    var note by remember { mutableStateOf("") }
-    var feeling by remember { mutableStateOf("") }
+    var note by remember(initialNote) { mutableStateOf(initialNote) }
+    var feeling by remember(initialFeeling) { mutableStateOf(initialFeeling) }
     val feelings = listOf("Бодро", "Тяжело", "Болит")
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Завершить тренировку") },
+        title = { Text(title) },
         text = {
             Column {
                 Text("Как самочувствие?", style = MaterialTheme.typography.bodyMedium)
@@ -74,7 +81,112 @@ fun FinishWorkoutDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(note, feeling) }) { Text("Завершить") }
+            TextButton(onClick = { onConfirm(note, feeling) }) { Text(confirmText) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+/** Общий диалог правки подхода: используется и во время тренировки, и в «Истории». */
+@Composable
+fun EditSetLogDialog(
+    initialWeightKg: Double,
+    initialReps: Int,
+    durationSeconds: Int?,
+    distanceMeters: Double?,
+    initialRir: RirLevel?,
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onConfirm: (weightKg: Double, reps: Int, distanceMeters: Double?, rir: RirLevel?, note: String) -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    var weight by remember(initialWeightKg) { mutableStateOf(initialWeightKg.format()) }
+    var reps by remember(initialReps, durationSeconds) {
+        mutableStateOf((durationSeconds ?: initialReps).toString())
+    }
+    var distance by remember(distanceMeters) { mutableStateOf(distanceMeters?.format().orEmpty()) }
+    var rir by remember(initialRir) { mutableStateOf(initialRir) }
+    var note by remember(initialNote) { mutableStateOf(initialNote) }
+    val weightValue = weight.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0.0 }
+    val repsValue = reps.toIntOrNull()?.takeIf { it > 0 }
+    val distanceValue = if (distanceMeters != null) {
+        distance.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    } else {
+        null
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Исправить подход") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = weight,
+                    onValueChange = { value ->
+                        weight = value.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
+                    },
+                    label = { Text("Вес, кг") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                if (distanceMeters != null) {
+                    OutlinedTextField(
+                        value = distance,
+                        onValueChange = { value ->
+                            distance = value.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
+                        },
+                        label = { Text("Дистанция, м") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = reps,
+                        onValueChange = { value -> reps = value.filter(Char::isDigit).take(4) },
+                        label = { Text(if (durationSeconds != null) "Секунды" else "Повторы") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RirLevel.entries.forEach { option ->
+                        FilterChip(
+                            selected = rir == option,
+                            onClick = { rir = if (rir == option) null else option },
+                            label = { Text(option.shortLabel) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    label = { Text("Заметка") },
+                    minLines = 1,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (onDelete != null) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(onClick = onDelete) {
+                        Text("Удалить подход", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val quantityOk = if (distanceMeters != null) distanceValue != null else repsValue != null
+            TextButton(
+                onClick = { onConfirm(weightValue ?: 0.0, repsValue ?: 0, distanceValue, rir, note) },
+                enabled = weightValue != null && quantityOk,
+            ) { Text("Сохранить") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }

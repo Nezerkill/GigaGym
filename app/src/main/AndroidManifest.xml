@@ -83,6 +83,15 @@
         </receiver>
 
         <receiver
+            android:name=".data.reminder.WorkoutNotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="ru.gigagym.app.WORKOUT_REPEAT_SET" />
+                <action android:name="ru.gigagym.app.WORKOUT_FINISH" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".data.reminder.GoalReminderReceiver"
             android:exported="false">
             <intent-filter>
