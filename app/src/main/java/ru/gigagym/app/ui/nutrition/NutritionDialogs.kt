@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -43,6 +45,26 @@ import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.domain.NutritionGoalMode
 import ru.gigagym.app.domain.NutritionLogic
 import ru.gigagym.app.domain.format
+
+/** Фильтрует ввод числа с десятичной точкой/запятой: не более одного разделителя. */
+private fun filterDecimal(raw: String, maxLen: Int): String {
+    var hasSeparator = false
+    val sb = StringBuilder(minOf(raw.length, maxLen))
+    for (ch in raw) {
+        if (sb.length >= maxLen) break
+        when {
+            ch.isDigit() -> sb.append(ch)
+            (ch == '.' || ch == ',') && !hasSeparator -> {
+                hasSeparator = true
+                sb.append(ch)
+            }
+        }
+    }
+    return sb.toString()
+}
+
+private fun parseOptionalDecimal(text: String): Double? =
+    if (text.isBlank()) 0.0 else text.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,13 +103,20 @@ internal fun NutritionEntryDialog(
     var autoScale by remember(editing) { mutableStateOf(editing != null && editing.grams > 0.0) }
     var saveAsProduct by remember(editing) { mutableStateOf(false) }
     val kcalValue = kcal.toIntOrNull()
-    val parsedGrams = grams.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val gramsOpt = parseOptionalDecimal(grams)
+    val proteinOpt = parseOptionalDecimal(protein)
+    val fatOpt = parseOptionalDecimal(fat)
+    val carbsOpt = parseOptionalDecimal(carbs)
+    val parsedGrams = gramsOpt ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -119,7 +148,7 @@ internal fun NutritionEntryDialog(
                     OutlinedTextField(
                         value = grams,
                         onValueChange = { raw ->
-                            val filtered = raw.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
+                            val filtered = filterDecimal(raw, 6)
                             grams = filtered
                             if (autoScale && editing != null) {
                                 val parsed = filtered.replace(',', '.').toDoubleOrNull()
@@ -154,29 +183,29 @@ internal fun NutritionEntryDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = protein,
-                        onValueChange = { v -> protein = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Б, г") },
+                        onValueChange = { v -> protein = filterDecimal(v, 5) },
+                        label = { Text("Белки, г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = fat,
-                        onValueChange = { v -> fat = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Ж, г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbs,
-                        onValueChange = { v -> carbs = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("У, г") },
+                        onValueChange = { v -> fat = filterDecimal(v, 5) },
+                        label = { Text("Жиры, г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
                 }
+                OutlinedTextField(
+                    value = carbs,
+                    onValueChange = { v -> carbs = filterDecimal(v, 5) },
+                    label = { Text("Углеводы, г") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (editing == null && parsedGrams > 0.0) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -199,13 +228,14 @@ internal fun NutritionEntryDialog(
                         name,
                         parsedGrams,
                         kcalValue ?: 0,
-                        protein.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        fat.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        carbs.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        proteinOpt ?: 0.0,
+                        fatOpt ?: 0.0,
+                        carbsOpt ?: 0.0,
                         editing == null && saveAsProduct,
                     )
                 },
-                enabled = name.isNotBlank() && kcalValue != null,
+                enabled = name.isNotBlank() && kcalValue != null &&
+                    gramsOpt != null && proteinOpt != null && fatOpt != null && carbsOpt != null,
             ) { Text(confirmText) }
         },
         dismissButton = {
@@ -348,13 +378,19 @@ internal fun NewCustomProductDialog(
     var addNow by remember { mutableStateOf(true) }
     var meal by remember { mutableStateOf(initialMeal) }
     val kcalVal = kcal100.toIntOrNull()
-    val portionVal = portionGrams.replace(',', '.').toDoubleOrNull()
+    val portionVal = portionGrams.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val proteinOpt = parseOptionalDecimal(protein100)
+    val fatOpt = parseOptionalDecimal(fat100)
+    val carbsOpt = parseOptionalDecimal(carbs100)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Новый продукт (на 100 г)") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(120) },
@@ -381,7 +417,7 @@ internal fun NewCustomProductDialog(
                     if (addNow) {
                         OutlinedTextField(
                             value = portionGrams,
-                            onValueChange = { v -> portionGrams = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
+                            onValueChange = { v -> portionGrams = filterDecimal(v, 6) },
                             label = { Text("Порция, г") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -392,29 +428,29 @@ internal fun NewCustomProductDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = protein100,
-                        onValueChange = { v -> protein100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Б / 100г") },
+                        onValueChange = { v -> protein100 = filterDecimal(v, 5) },
+                        label = { Text("Белки / 100г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = fat100,
-                        onValueChange = { v -> fat100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Ж / 100г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbs100,
-                        onValueChange = { v -> carbs100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("У / 100г") },
+                        onValueChange = { v -> fat100 = filterDecimal(v, 5) },
+                        label = { Text("Жиры / 100г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
                 }
+                OutlinedTextField(
+                    value = carbs100,
+                    onValueChange = { v -> carbs100 = filterDecimal(v, 5) },
+                    label = { Text("Углеводы / 100г") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable { addNow = !addNow },
@@ -445,14 +481,16 @@ internal fun NewCustomProductDialog(
                         name,
                         brand,
                         kcalVal ?: 0,
-                        protein100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        fat100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        carbs100.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        proteinOpt ?: 0.0,
+                        fatOpt ?: 0.0,
+                        carbsOpt ?: 0.0,
                         if (addNow) portionVal else null,
                         meal,
                     )
                 },
-                enabled = name.isNotBlank() && kcalVal != null && (!addNow || (portionVal != null && portionVal > 0.0)),
+                enabled = name.isNotBlank() && kcalVal != null &&
+                    proteinOpt != null && fatOpt != null && carbsOpt != null &&
+                    (!addNow || portionVal != null),
             ) { Text("Сохранить") }
         },
         dismissButton = {
@@ -482,7 +520,10 @@ internal fun NutritionTargetsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Дневная норма КБЖУ") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     "Авторасчёт по весу тела",
                     style = MaterialTheme.typography.titleSmall,
@@ -563,17 +604,14 @@ internal fun NutritionTargetsDialog(
             }
         },
         confirmButton = {
-            val k = kcal.toIntOrNull()
-            val p = protein.toIntOrNull()
-            val f = fat.toIntOrNull()
-            val c = carbs.toIntOrNull()
+            val k = kcal.toIntOrNull()?.takeIf { it > 0 }
+            val p = protein.toIntOrNull()?.takeIf { it > 0 }
+            val f = fat.toIntOrNull()?.takeIf { it > 0 }
+            val c = carbs.toIntOrNull()?.takeIf { it > 0 }
             TextButton(
                 onClick = {
                     if (k != null && p != null && f != null && c != null) {
                         onSave(k, p, f, c)
-                    } else {
-                        val w = weightText.replace(',', '.').toDoubleOrNull() ?: 75.0
-                        onAutoCalculate(w, mode)
                     }
                 },
                 enabled = k != null && p != null && f != null && c != null,
@@ -594,16 +632,25 @@ internal fun BarcodeProductDialog(
     onDismiss: () -> Unit,
     onConfirm: (meal: String, grams: Double) -> Unit,
 ) {
-    var meal by remember { mutableStateOf(initialMeal) }
-    var gramsText by remember { mutableStateOf(product.defaultGrams.format()) }
-    val grams = gramsText.replace(',', '.').toDoubleOrNull()
-    val scaled = grams?.takeIf { it > 0.0 }?.let { NutritionLogic.scaleProductForGrams(product, it) }
+    var meal by remember(product.id, product.barcode) { mutableStateOf(initialMeal) }
+    var gramsText by remember(product.id, product.barcode) { mutableStateOf(product.defaultGrams.format()) }
+    val grams = gramsText.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val scaled = grams?.let { NutritionLogic.scaleProductForGrams(product, it) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(product.name) },
+        title = {
+            Text(
+                product.name,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 val subtitle = buildString {
                     if (product.brand.isNotBlank()) append("${product.brand} · ")
                     append("на 100 г: ${product.kcalPer100g} ккал")
@@ -628,7 +675,7 @@ internal fun BarcodeProductDialog(
                 }
                 OutlinedTextField(
                     value = gramsText,
-                    onValueChange = { v -> gramsText = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
+                    onValueChange = { v -> gramsText = filterDecimal(v, 6) },
                     label = { Text("Порция, г") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -671,21 +718,27 @@ internal fun BarcodeNotFoundDialog(
         grams: Double,
     ) -> Unit,
 ) {
-    var meal by remember { mutableStateOf(initialMeal) }
-    var name by remember { mutableStateOf("") }
-    var kcal100 by remember { mutableStateOf("") }
-    var protein100 by remember { mutableStateOf("") }
-    var fat100 by remember { mutableStateOf("") }
-    var carbs100 by remember { mutableStateOf("") }
-    var grams by remember { mutableStateOf("100") }
+    var meal by remember(barcode) { mutableStateOf(initialMeal) }
+    var name by remember(barcode) { mutableStateOf("") }
+    var kcal100 by remember(barcode) { mutableStateOf("") }
+    var protein100 by remember(barcode) { mutableStateOf("") }
+    var fat100 by remember(barcode) { mutableStateOf("") }
+    var carbs100 by remember(barcode) { mutableStateOf("") }
+    var grams by remember(barcode) { mutableStateOf("100") }
     val kcalVal = kcal100.toIntOrNull()
-    val gramsVal = grams.replace(',', '.').toDoubleOrNull()
+    val gramsVal = grams.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val proteinOpt = parseOptionalDecimal(protein100)
+    val fatOpt = parseOptionalDecimal(fat100)
+    val carbsOpt = parseOptionalDecimal(carbs100)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Продукт не найден") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     "Код $barcode не найден в Open Food Facts. Можно сохранить его на 100 г в локальную базу.",
                     style = MaterialTheme.typography.bodySmall,
@@ -721,7 +774,7 @@ internal fun BarcodeNotFoundDialog(
                     )
                     OutlinedTextField(
                         value = grams,
-                        onValueChange = { v -> grams = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
+                        onValueChange = { v -> grams = filterDecimal(v, 6) },
                         label = { Text("Порция, г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -731,29 +784,29 @@ internal fun BarcodeNotFoundDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = protein100,
-                        onValueChange = { v -> protein100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Б / 100г") },
+                        onValueChange = { v -> protein100 = filterDecimal(v, 5) },
+                        label = { Text("Белки / 100г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = fat100,
-                        onValueChange = { v -> fat100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("Ж / 100г") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbs100,
-                        onValueChange = { v -> carbs100 = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
-                        label = { Text("У / 100г") },
+                        onValueChange = { v -> fat100 = filterDecimal(v, 5) },
+                        label = { Text("Жиры / 100г") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
                 }
+                OutlinedTextField(
+                    value = carbs100,
+                    onValueChange = { v -> carbs100 = filterDecimal(v, 5) },
+                    label = { Text("Углеводы / 100г") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = {
@@ -763,13 +816,14 @@ internal fun BarcodeNotFoundDialog(
                         meal,
                         name,
                         kcalVal ?: 0,
-                        protein100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        fat100.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        carbs100.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        proteinOpt ?: 0.0,
+                        fatOpt ?: 0.0,
+                        carbsOpt ?: 0.0,
                         gramsVal ?: 100.0,
                     )
                 },
-                enabled = name.isNotBlank() && kcalVal != null && gramsVal != null && gramsVal > 0.0,
+                enabled = name.isNotBlank() && kcalVal != null && gramsVal != null &&
+                    proteinOpt != null && fatOpt != null && carbsOpt != null,
             ) { Text("Сохранить и добавить") }
         },
         dismissButton = {

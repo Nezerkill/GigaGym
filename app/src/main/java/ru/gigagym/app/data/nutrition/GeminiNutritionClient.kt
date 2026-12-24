@@ -148,8 +148,15 @@ class GeminiNutritionClient(
         val firstCandidate = candidates?.firstOrNull() as? JsonObject
         val content = firstCandidate?.get("content") as? JsonObject
         val parts = content?.get("parts") as? JsonArray
-        val firstPart = parts?.firstOrNull() as? JsonObject
-        val text = (firstPart?.get("text") as? JsonPrimitive)?.contentOrNull
+        // Пропускаем внутренние thought-блоки thinking-моделей и берём первый текстовый ответ.
+        val answerPart = parts
+            ?.mapNotNull { it as? JsonObject }
+            ?.firstOrNull { part ->
+                val isThought = (part["thought"] as? JsonPrimitive)?.contentOrNull == "true"
+                !isThought && (part["text"] as? JsonPrimitive)?.contentOrNull != null
+            }
+            ?: parts?.mapNotNull { it as? JsonObject }?.lastOrNull { (it["text"] as? JsonPrimitive)?.contentOrNull != null }
+        val text = (answerPart?.get("text") as? JsonPrimitive)?.contentOrNull
             ?: return NutritionAnalysis.Failure("Gemini не вернул оценку")
 
         val cleaned = text.trim()
@@ -194,6 +201,9 @@ class GeminiNutritionClient(
         val MODELS = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
 
         fun isTransientStreamError(failure: Throwable): Boolean {
+            if (failure is javax.net.ssl.SSLHandshakeException || failure is javax.net.ssl.SSLPeerUnverifiedException) {
+                return false
+            }
             if (failure is EOFException || failure is SSLException) return true
             val msg = failure.message.orEmpty()
             return failure is IOException && (
@@ -245,6 +255,7 @@ private suspend fun httpPost(url: String, apiKey: String, body: String): String 
         val payload = body.toByteArray(Charsets.UTF_8)
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 45_000
             useCaches = false

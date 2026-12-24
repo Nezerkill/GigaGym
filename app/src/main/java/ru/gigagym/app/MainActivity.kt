@@ -84,9 +84,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openWorkout.value = takeOpenWorkout(intent)
-        openStartTemplateId.value = takeStartTemplate(intent)
-        openGoalId.value = takeGoalId(intent)
+        if (takeOpenWorkout(intent)) openWorkout.value = true
+        takeStartTemplate(intent)?.let { openStartTemplateId.value = it }
+        takeGoalId(intent)?.let { openGoalId.value = it }
     }
 
     /**
@@ -104,9 +104,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun takeStartTemplate(intent: Intent?): Long? {
+        val token = intent?.getStringExtra(EXTRA_WIDGET_TOKEN)
         val id = intent?.getLongExtra(EXTRA_START_TEMPLATE_ID, -1L)?.takeIf { it > 0 }
-        if (intent != null) intent.removeExtra(EXTRA_START_TEMPLATE_ID)
-        return id
+        if (intent != null) {
+            intent.removeExtra(EXTRA_START_TEMPLATE_ID)
+            intent.removeExtra(EXTRA_WIDGET_TOKEN)
+        }
+        val expected = widgetToken(this)
+        return id?.takeIf { token == expected }
     }
 
     private fun takeGoalId(intent: Intent?): Long? {
@@ -124,6 +129,15 @@ class MainActivity : ComponentActivity() {
 
         /** Виджет просит начать тренировку с этим шаблоном. */
         const val EXTRA_START_TEMPLATE_ID = "start_template_id"
+        const val EXTRA_WIDGET_TOKEN = "widget_token"
         const val EXTRA_OPEN_GOAL_ID = "open_goal_id"
+
+        /** Приватный токен виджета: защищает exported MainActivity от старта тренировок чужими приложениями. */
+        fun widgetToken(context: android.content.Context): String {
+            val prefs = context.applicationContext.getSharedPreferences("gigagym_internal_tokens", android.content.Context.MODE_PRIVATE)
+            return prefs.getString("widget_token", null) ?: java.util.UUID.randomUUID().toString().also {
+                prefs.edit().putString("widget_token", it).apply()
+            }
+        }
     }
 }

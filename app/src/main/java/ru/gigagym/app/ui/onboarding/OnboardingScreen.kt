@@ -86,8 +86,7 @@ fun OnboardingScreen(
             runCatching {
                 withContext(Dispatchers.IO) {
                     val text = context.contentResolver.openInputStream(uri)
-                        ?.bufferedReader()
-                        ?.use { it.readText() }
+                        ?.use { BackupManager.readTextLimited(it) }
                         ?: error("Не удалось прочитать файл")
                     backup.importJson(text)
                 }

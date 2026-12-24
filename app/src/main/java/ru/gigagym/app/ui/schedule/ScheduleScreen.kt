@@ -729,12 +729,12 @@ private fun TemplateItemEditDialog(
     onDismiss: () -> Unit,
     onConfirm: (sets: Int, repMin: Int, repMax: Int, rest: Int?, note: String, startWeight: Double?) -> Unit,
 ) {
-    var sets by remember { mutableStateOf(item.sets.toString()) }
-    var repMin by remember { mutableStateOf(item.repMin.toString()) }
-    var repMax by remember { mutableStateOf(item.repMax.toString()) }
-    var rest by remember { mutableStateOf(item.restSeconds?.toString().orEmpty()) }
-    var startWeight by remember { mutableStateOf(item.startWeightKg?.format().orEmpty()) }
-    var note by remember { mutableStateOf(item.note) }
+    var sets by remember(item.id) { mutableStateOf(item.sets.toString()) }
+    var repMin by remember(item.id) { mutableStateOf(item.repMin.toString()) }
+    var repMax by remember(item.id) { mutableStateOf(item.repMax.toString()) }
+    var rest by remember(item.id) { mutableStateOf(item.restSeconds?.toString().orEmpty()) }
+    var startWeight by remember(item.id) { mutableStateOf(item.startWeightKg?.format().orEmpty()) }
+    var note by remember(item.id) { mutableStateOf(item.note) }
 
     val setsValue = sets.toIntOrNull()
     val repMinValue = repMin.toIntOrNull()
@@ -858,7 +858,10 @@ private fun PlanGeneratorDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("Цель", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TrainingGoal.entries.forEach { option ->
                         FilterChip(
                             selected = goal == option,

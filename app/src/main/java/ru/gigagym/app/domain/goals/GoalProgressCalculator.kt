@@ -4,8 +4,11 @@ import ru.gigagym.app.domain.format
 
 object GoalProgressCalculator {
     fun calculate(spec: GoalCriterionSpec, observations: List<GoalObservation>): CriterionProgress {
-        val baseline = observations.filter { it.epochDay <= spec.startEpochDay }.maxByOrNull { it.epochDay }
-        val afterStart = observations.filter { it.epochDay > spec.startEpochDay }.sortedBy { it.epochDay }
+        val beforeStart = observations.filter { it.epochDay < spec.startEpochDay }
+        val onStart = observations.filter { it.epochDay == spec.startEpochDay }
+        val baseline = onStart.firstOrNull() ?: beforeStart.maxByOrNull { it.epochDay }
+        val extraOnStart = if (onStart.size > 1) onStart.drop(1) else emptyList()
+        val afterStart = extraOnStart + observations.filter { it.epochDay > spec.startEpochDay }.sortedBy { it.epochDay }
         val compound = spec.type == GoalCriterionType.EXERCISE &&
             (spec.targetWeightKg != null || spec.targetQuantity != null || spec.targetSets != null)
         fun score(observation: GoalObservation): Int {
@@ -42,8 +45,11 @@ object GoalProgressCalculator {
         }
         val points = (listOfNotNull(baseline) + afterStart)
             .map { GoalProgressPoint(it.epochDay, label(it, spec, compound), score(it)) }
-        val best = if (spec.type == GoalCriterionType.MANUAL_TEST) afterStart.lastOrNull()
-        else afterStart.maxByOrNull { score(it) }
+        val best = when {
+            spec.type == GoalCriterionType.MANUAL_TEST -> afterStart.lastOrNull()
+            !compound && (spec.condition == GoalCondition.AT_MOST || spec.condition == GoalCondition.RANGE) -> afterStart.lastOrNull()
+            else -> afterStart.maxByOrNull { score(it) }
+        }
         val sameDayStartCandidate = baseline?.takeIf {
             afterStart.isEmpty() && it.epochDay == spec.startEpochDay &&
                 (compound || spec.condition == GoalCondition.AT_LEAST)

@@ -1,5 +1,7 @@
 package ru.gigagym.app.ui.library
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -97,6 +101,27 @@ fun ExerciseEditorScreen(
             scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
         }
     }
+    fun launchCameraFor(target: PhotoTarget) {
+        pendingCameraTargetName = target.name
+        val file = cameraFileFor(context)
+        cameraFilePath = file.absolutePath
+        runCatching { camera.launch(cameraUri(context, file)) }
+            .onFailure {
+                scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
+                cameraFilePath = null
+                pendingCameraTargetName = null
+                scope.launch { snackbarHostState.showSnackbar("Камера недоступна") }
+            }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val target = pendingCameraTargetName?.let { runCatching { PhotoTarget.valueOf(it) }.getOrNull() }
+        if (granted && target != null) {
+            launchCameraFor(target)
+        } else {
+            pendingCameraTargetName = null
+            scope.launch { snackbarHostState.showSnackbar("Нет доступа к камере") }
+        }
+    }
 
     fun requestBack() {
         if (state.hasChanges) showExitDialog = true else onBack()
@@ -137,7 +162,8 @@ fun ExerciseEditorScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -379,16 +405,16 @@ fun ExerciseEditorScreen(
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onCamera = {
-                pendingCameraTargetName = target.name
-                val file = cameraFileFor(context)
-                cameraFilePath = file.absolutePath
-                runCatching { camera.launch(cameraUri(context, file)) }
-                    .onFailure {
-                        scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
-                        cameraFilePath = null
-                        pendingCameraTargetName = null
-                        scope.launch { snackbarHostState.showSnackbar("Камера недоступна") }
-                    }
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPermission) {
+                    launchCameraFor(target)
+                } else {
+                    pendingCameraTargetName = target.name
+                    cameraPermission.launch(Manifest.permission.CAMERA)
+                }
             },
             onDelete = if (hasPhoto) ({ viewModel.clearPhoto(target) }) else null,
         )

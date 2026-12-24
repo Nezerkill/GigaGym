@@ -314,6 +314,7 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(MainActivity.EXTRA_START_TEMPLATE_ID, templateId ?: -1L)
+                putExtra(MainActivity.EXTRA_WIDGET_TOKEN, MainActivity.widgetToken(context))
             }
             return PendingIntent.getActivity(
                 context,

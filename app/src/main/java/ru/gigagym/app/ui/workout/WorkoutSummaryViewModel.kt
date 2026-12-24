@@ -124,7 +124,7 @@ class WorkoutSummaryViewModel(
                     previousVolumeKg = previousVolumeByExercise[exerciseId]?.takeIf { !timed && it > 0.0 },
                     sets = sets.size,
                     record = !timed && bestE1 > 0.0 &&
-                        (historicalBestE1 == null || bestE1 > historicalBestE1 + 0.001),
+                        historicalBestE1 != null && bestE1 > historicalBestE1 + 0.001,
                 )
             }.sortedBy { it.name }
 

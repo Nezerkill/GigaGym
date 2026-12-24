@@ -41,7 +41,10 @@ class GeminiKeyStore(context: Context) {
             return legacy
         }
 
-    val hasKey: Boolean get() = key.isNotBlank()
+    /** Лёгкая проверка наличия ключа без синхронного Keystore IPC на Main-потоке. */
+    val hasKey: Boolean
+        get() = !prefs.getString(KEY_ENC, null).isNullOrBlank() ||
+            !prefs.getString(KEY, null).isNullOrBlank()
 
     fun set(value: String) {
         val trimmed = value.trim()

@@ -202,9 +202,9 @@ class HistoryViewModel(
         }
     }
 
-    /** Удаляет ошибочный подход из завершённой тренировки. */
+    /** Удаляет ошибочный подход из завершённой тренировки; пустую тренировку также убирает. */
     fun deleteSet(setId: Long) {
-        viewModelScope.launch { repository.deleteSet(setId) }
+        viewModelScope.launch { repository.deleteSet(setId, deleteEmptyFinishedSession = true) }
     }
 
     /** Обновляет заметку и самочувствие завершённой тренировки. */
@@ -390,7 +390,7 @@ class HistoryViewModel(
         id = set.id,
         weightKg = set.weightKg,
         reps = set.reps,
-        durationSeconds = set.durationSeconds,
+        durationSeconds = if (timed && set.distanceMeters == null) (set.durationSeconds ?: set.reps) else set.durationSeconds,
         distanceMeters = set.distanceMeters,
         rirLevel = set.rir,
         note = set.note,

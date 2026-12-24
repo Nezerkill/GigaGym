@@ -110,20 +110,31 @@ fun WorkoutSummaryScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                     Spacer(Modifier.height(16.dp))
-                    Row(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val tileValueColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        val tileLabelColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         StatTile(
                             label = "объём",
                             value = "${summary.volumeKg.format()} кг",
+                            valueColor = tileValueColor,
+                            labelColor = tileLabelColor,
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
                             label = "время",
                             value = Dates.duration(summary.durationMinutes),
+                            valueColor = tileValueColor,
+                            labelColor = tileLabelColor,
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
                             label = "подходы",
                             value = summary.workingSets.toString(),
+                            valueColor = tileValueColor,
+                            labelColor = tileLabelColor,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -190,8 +201,13 @@ fun WorkoutSummaryScreen(
                                 val sign = if (delta > 0) "+" else "−"
                                 " ($sign${abs(delta).format()} кг)"
                             }.orEmpty()
+                            val subtitleText = if (item.volumeKg > 0.0) {
+                                "${item.sets} подх. · ${item.volumeKg.format()} кг объёма$deltaLabel"
+                            } else {
+                                "${item.sets} подх."
+                            }
                             Text(
-                                "${item.sets} подх. · ${item.volumeKg.format()} кг объёма$deltaLabel",
+                                subtitleText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

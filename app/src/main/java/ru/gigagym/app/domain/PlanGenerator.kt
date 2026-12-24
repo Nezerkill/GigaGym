@@ -64,7 +64,7 @@ object PlanGenerator {
         return SeedProgram(
             id = "generated",
             name = "Сгенерированная · ${goal.label}",
-            description = "Составлена под доступное оборудование и ${days.size} дн. в неделю.",
+            description = "Составлена под доступное оборудование и ${seedDays.size} дн. в неделю.",
             days = seedDays,
         )
     }

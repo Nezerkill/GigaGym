@@ -92,7 +92,7 @@ object NutritionLogic {
 
     /** Пересчитывает КБЖУ продукта из значений на 100 г в заданную порцию. */
     fun scaleProductForGrams(product: FoodProductEntity, grams: Double): ScaledMacros {
-        val safeGrams = if (grams.isFinite()) grams.coerceIn(1.0, 5_000.0) else 100.0
+        val safeGrams = if (grams.isFinite()) grams.coerceIn(0.1, 5_000.0) else 100.0
         val factor = safeGrams / 100.0
         return ScaledMacros(
             grams = round1(safeGrams),

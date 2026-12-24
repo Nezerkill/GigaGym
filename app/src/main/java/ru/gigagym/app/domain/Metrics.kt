@@ -85,7 +85,9 @@ object Metrics {
             session.workingSets.filter { it.isRepSet() && it.reps > 0 }.map { it to session.date }
         }
         if (all.isEmpty()) return null
-        val bestWeight = all.maxByOrNull { it.first.weightKg }!!
+        val bestWeight = all.maxWithOrNull(
+            compareBy<Pair<WorkSet, LocalDate>>({ it.first.weightKg }, { it.first.reps }),
+        )!!
         val bestE1 = all.maxByOrNull { epley1Rm(it.first.weightKg, it.first.reps) }!!
         val bestReps = all.maxByOrNull { it.first.reps }!!
         return ExerciseRecord(

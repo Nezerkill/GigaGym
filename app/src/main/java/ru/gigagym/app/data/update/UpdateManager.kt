@@ -49,6 +49,9 @@ class UpdateManager(
         val cached = store.cachedRelease()
         val cachedIsNewer = cached != null && compareVersions(cached.versionName, installedVersionName) == 1
         knownRelease = if (cachedIsNewer) cached else null
+        if (!cachedIsNewer) {
+            runCatching { clearUpdateDir() }
+        }
         val lastCheck = store.lastCheckMillis()
         _state = MutableStateFlow(
             when {

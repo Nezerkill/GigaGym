@@ -426,6 +426,7 @@ class GymRepository(
             DataResetResult(exercises = exercises, templates = templates)
         }
         notifyChanged()
+        notifySessionActivity()
         result
     }
 
@@ -675,7 +676,6 @@ class GymRepository(
 
     /** Стартует тренировку и снимает копию плана: правки шаблона не меняют историю. */
     suspend fun startSession(templateId: Long?, date: LocalDate = LocalDate.now()): Long {
-        val template = templateId?.let { templateDao.withExercises(it) }
         val startedAt = date.atTime(java.time.LocalTime.now())
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val settingsState = settings.current
@@ -687,11 +687,12 @@ class GymRepository(
         var created = false
         val sessionId = db.withTransaction {
             sessionDao.activeOnce()?.session?.id?.let { return@withTransaction it }
+            val template = templateId?.let { templateDao.withExercises(it) }
             created = true
             val id = sessionDao.upsertSession(
                 SessionEntity(
                     startedAt = startedAt,
-                    templateId = templateId,
+                    templateId = template?.template?.id,
                     title = template?.template?.name ?: "Тренировка",
                     dayOfWeek = template?.template?.dayOfWeek,
                 ),
@@ -730,48 +731,59 @@ class GymRepository(
     ): Long? {
         val startedAt = date.atTime(java.time.LocalTime.now())
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val settingsState = settings.current
+        val deloadActive = settingsState.deloadEnabled &&
+            settingsState.deloadWeekStartEpochDay == Schedule.weekStart(date).toEpochDay()
         val createdId = db.withTransaction {
             if (sessionDao.activeOnce() != null) return@withTransaction null
             val source = sessionDao.withData(sourceSessionId) ?: return@withTransaction null
+            val activeExercisesById = exerciseDao.allOnce()
+                .filterNot { it.isArchived }
+                .associateBy { it.id }
+            val planned = source.orderedExercises
+                .filterNot { it.isSkipped }
+                .filter { it.exerciseId in activeExercisesById }
+                .distinctBy { it.exerciseId }
+            val toInsert = if (planned.isNotEmpty()) {
+                planned.mapIndexed { index, item ->
+                    SessionExerciseEntity(
+                        sessionId = 0L,
+                        exerciseId = item.exerciseId,
+                        sortOrder = index,
+                        plannedSets = if (deloadActive) Deload.reducedSets(item.plannedSets) else item.plannedSets,
+                        repMin = item.repMin,
+                        repMax = item.repMax,
+                        note = item.note,
+                        supersetGroup = item.supersetGroup,
+                    )
+                }
+            } else {
+                source.workingSets.map { it.exerciseId }.distinct()
+                    .mapNotNull { exId -> activeExercisesById[exId] }
+                    .mapIndexed { index, exercise ->
+                        val setsCount = source.workingSets.count { it.exerciseId == exercise.id }.coerceAtLeast(1)
+                        SessionExerciseEntity(
+                            sessionId = 0L,
+                            exerciseId = exercise.id,
+                            sortOrder = index,
+                            plannedSets = if (deloadActive) Deload.reducedSets(setsCount) else setsCount,
+                            repMin = exercise.repMin,
+                            repMax = exercise.repMax,
+                        )
+                    }
+            }
+            if (toInsert.isEmpty()) return@withTransaction null
+            val validTemplateId = source.session.templateId?.takeIf { templateDao.withExercises(it) != null }
             val id = sessionDao.upsertSession(
                 SessionEntity(
                     startedAt = startedAt,
-                    templateId = source.session.templateId,
+                    templateId = validTemplateId,
                     title = source.session.title,
                     dayOfWeek = source.session.dayOfWeek,
                 ),
             )
-            val planned = source.orderedExercises.filterNot { it.isSkipped }
-            if (planned.isNotEmpty()) {
-                planned.distinctBy { it.exerciseId }.forEachIndexed { index, item ->
-                    sessionDao.upsertSessionExercise(
-                        SessionExerciseEntity(
-                            sessionId = id,
-                            exerciseId = item.exerciseId,
-                            sortOrder = index,
-                            plannedSets = item.plannedSets,
-                            repMin = item.repMin,
-                            repMax = item.repMax,
-                            note = item.note,
-                            supersetGroup = item.supersetGroup,
-                        ),
-                    )
-                }
-            } else {
-                source.workingSets.map { it.exerciseId }.distinct().forEachIndexed { index, exId ->
-                    val exercise = exerciseDao.byId(exId) ?: return@forEachIndexed
-                    val setsCount = source.workingSets.count { it.exerciseId == exId }.coerceAtLeast(1)
-                    sessionDao.upsertSessionExercise(
-                        SessionExerciseEntity(
-                            sessionId = id,
-                            exerciseId = exId,
-                            sortOrder = index,
-                            plannedSets = setsCount,
-                            repMin = exercise.repMin,
-                            repMax = exercise.repMax,
-                        ),
-                    )
-                }
+            toInsert.forEach { entry ->
+                sessionDao.upsertSessionExercise(entry.copy(sessionId = id))
             }
             id
         }
@@ -862,18 +874,27 @@ class GymRepository(
 
     /** Замена «только сегодня». false — упражнение уже есть в этой тренировке. */
     suspend fun replaceExerciseForToday(sessionExerciseId: Long, newExerciseId: Long): Boolean {
-        val sessionId = sessionDao.sessionIdOfExercise(sessionExerciseId) ?: return false
-        val exercises = sessionDao.withData(sessionId)?.sessionExercises ?: return false
-        val current = exercises.firstOrNull { it.id == sessionExerciseId } ?: return false
-        if (exercises.any { it.id != sessionExerciseId && it.exerciseId == newExerciseId }) return false
-        sessionDao.upsertSessionExercise(
-            current.copy(
-                exerciseId = newExerciseId,
-                replacedFromExerciseId = current.replacedFromExerciseId ?: current.exerciseId,
-            ),
-        )
-        notifyChanged()
-        return true
+        val replaced = db.withTransaction {
+            val sessionId = sessionDao.sessionIdOfExercise(sessionExerciseId) ?: return@withTransaction false
+            val exercises = sessionDao.withData(sessionId)?.sessionExercises ?: return@withTransaction false
+            val current = exercises.firstOrNull { it.id == sessionExerciseId } ?: return@withTransaction false
+            if (exercises.any { it.id != sessionExerciseId && it.exerciseId == newExerciseId }) {
+                return@withTransaction false
+            }
+            val newExercise = exerciseDao.byId(newExerciseId) ?: return@withTransaction false
+            sessionDao.upsertSessionExercise(
+                current.copy(
+                    exerciseId = newExerciseId,
+                    repMin = newExercise.repMin,
+                    repMax = newExercise.repMax,
+                    note = "",
+                    replacedFromExerciseId = current.replacedFromExerciseId ?: current.exerciseId,
+                ),
+            )
+            true
+        }
+        if (replaced) notifyChanged()
+        return replaced
     }
 
     /** Замена «навсегда»: правит упражнение в шаблоне этого дня. */
@@ -901,30 +922,52 @@ class GymRepository(
         durationSeconds: Int? = null,
         distanceMeters: Double? = null,
     ): Long {
-        val id = sessionDao.upsertSet(
-            SetLogEntity(
-                sessionId = sessionId,
-                sessionExerciseId = sessionExerciseId,
-                exerciseId = exerciseId,
-                setNumber = setNumber,
-                weightKg = weightKg,
-                reps = reps,
-                durationSeconds = durationSeconds,
-                distanceMeters = distanceMeters,
-                rir = rir,
-                isWarmup = isWarmup,
-                isCompleted = true,
-                loggedAt = System.currentTimeMillis(),
-            ),
-        )
-        notifyChanged()
-        notifySessionActivity()
+        val id = db.withTransaction {
+            val current = sessionDao.withData(sessionId) ?: return@withTransaction 0L
+            if (current.session.finishedAt != null) return@withTransaction 0L
+            val validSeId = sessionExerciseId?.takeIf { seId ->
+                current.sessionExercises.any { it.id == seId }
+            }
+            sessionDao.upsertSet(
+                SetLogEntity(
+                    sessionId = sessionId,
+                    sessionExerciseId = validSeId,
+                    exerciseId = exerciseId,
+                    setNumber = setNumber,
+                    weightKg = weightKg,
+                    reps = reps,
+                    durationSeconds = durationSeconds,
+                    distanceMeters = distanceMeters,
+                    rir = rir,
+                    isWarmup = isWarmup,
+                    isCompleted = true,
+                    loggedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        if (id > 0L) {
+            notifyChanged()
+            notifySessionActivity()
+        }
         return id
     }
 
-    suspend fun deleteSet(id: Long) {
-        sessionDao.deleteSet(id)
-        notifyChanged()
+    suspend fun deleteSet(id: Long, deleteEmptyFinishedSession: Boolean = false) {
+        val changed = db.withTransaction {
+            val existing = sessionDao.setById(id) ?: return@withTransaction false
+            sessionDao.deleteSet(id)
+            if (deleteEmptyFinishedSession) {
+                val updated = sessionDao.withData(existing.sessionId)
+                if (updated != null && updated.session.finishedAt != null && updated.workingSets.isEmpty()) {
+                    sessionDao.deleteSession(existing.sessionId)
+                }
+            }
+            true
+        }
+        if (changed) {
+            notifyChanged()
+            notifySessionActivity()
+        }
     }
 
     suspend fun setById(id: Long): SetLogEntity? = sessionDao.setById(id)
@@ -958,17 +1001,27 @@ class GymRepository(
         return true
     }
 
-    /** Возвращает удалённый подход (отмена удаления) под новым id. */
+    /** Возвращает удалённый подход (отмена удаления) под новым id, если сессия ещё активна. */
     suspend fun restoreSet(set: SetLogEntity): Long {
-        val id = sessionDao.upsertSet(set.copy(id = 0))
-        notifyChanged()
-        notifySessionActivity()
+        val id = db.withTransaction {
+            val current = sessionDao.withData(set.sessionId) ?: return@withTransaction 0L
+            if (current.session.finishedAt != null) return@withTransaction 0L
+            val validSeId = set.sessionExerciseId?.takeIf { seId ->
+                current.sessionExercises.any { it.id == seId }
+            }
+            sessionDao.upsertSet(set.copy(id = 0, sessionExerciseId = validSeId))
+        }
+        if (id > 0L) {
+            notifyChanged()
+            notifySessionActivity()
+        }
         return id
     }
 
     /**
-     * Завершает тренировку. Если рабочих подходов нет, сессия удаляется и не
-     * попадает в историю, счётчики и серию; возвращает false в этом случае.
+     * Завершает тренировку. Идемпотентна: если сессия уже завершена (`finishedAt != null`),
+     * не перезаписывает её метаданные и возвращает false. Если рабочих подходов нет,
+     * сессия удаляется и не попадает в историю, счётчики и серию.
      */
     suspend fun finishSession(
         sessionId: Long,
@@ -978,6 +1031,7 @@ class GymRepository(
     ): Boolean {
         val kept = db.withTransaction {
             val data = sessionDao.withData(sessionId) ?: return@withTransaction null
+            if (data.session.finishedAt != null) return@withTransaction null
             if (data.workingSets.isEmpty()) {
                 sessionDao.deleteSession(sessionId)
                 return@withTransaction false

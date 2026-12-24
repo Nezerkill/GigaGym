@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -230,6 +232,8 @@ fun GigaGymNav(
                                     Text(
                                         text = tab.label,
                                         maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                 },
@@ -250,7 +254,9 @@ fun GigaGymNav(
         NavHost(
             navController = navController,
             startDestination = startDestination,
-            modifier = Modifier.padding(padding),
+            modifier = Modifier
+                .padding(padding)
+                .consumeWindowInsets(padding),
             // Дефолт navigation-compose — fade на 700 мс, и всё это время в
             // композиции живут оба экрана. Короткий переход заметно ускоряет
             // переключение вкладок и открытие карточек.
@@ -375,6 +381,7 @@ fun GigaGymNav(
             ) { entry ->
                 val focusId = entry.arguments?.getLong("exerciseId") ?: -1L
                 val viewModel: HistoryViewModel = viewModel(
+                    key = "history-$focusId",
                     factory = appViewModelFactory {
                         HistoryViewModel(container.repository, focusId)
                     },
@@ -438,6 +445,7 @@ fun GigaGymNav(
             ) { entry ->
                 val goalId = entry.arguments?.getLong("goalId") ?: 0L
                 val viewModel: GoalDetailViewModel = viewModel(
+                    key = "goal-$goalId",
                     factory = appViewModelFactory {
                         GoalDetailViewModel(container.repository, goalId, container.goalReminders)
                     },

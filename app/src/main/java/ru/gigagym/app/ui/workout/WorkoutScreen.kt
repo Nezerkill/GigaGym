@@ -70,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -521,38 +523,77 @@ private fun RestBar(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     Dates.elapsed(remaining.toLong()),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.widthIn(min = 64.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.widthIn(min = 58.dp),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Отдых", style = MaterialTheme.typography.labelLarge)
+                    Text("Отдых", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    if (!exercise.isNullOrBlank()) {
+                        Text(
+                            exercise,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onSubtract,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
                     Text(
-                        exercise.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        "−30 с",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                        softWrap = false,
                     )
                 }
-                TextButton(onClick = onSubtract) {
-                    Text("−30 с", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                TextButton(
+                    onClick = onAdd,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        "+30 с",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
-                TextButton(onClick = onAdd) {
-                    Text("+30 с", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-                TextButton(onClick = onSkip) {
-                    Text("Пропустить", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onSkip,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        "Пропустить",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
             Spacer(Modifier.height(2.dp))
-            RestProgress(remainingSec = remaining, totalSec = total, modifier = Modifier.padding(end = 8.dp))
+            RestProgress(remainingSec = remaining, totalSec = total)
         }
     }
 }
@@ -670,18 +711,22 @@ private fun WorkoutExerciseCard(
         ?: item.startWeightKg
         ?: 0.0
     val workingCount = item.workingSets.size
-    var weight by rememberSaveable(item.sessionExerciseId, workingCount) { mutableDoubleStateOf(defaultWeight) }
-    var reps by rememberSaveable(item.sessionExerciseId, workingCount) {
+    val exerciseKey = item.exercise.id
+    var weight by rememberSaveable(item.sessionExerciseId, exerciseKey, workingCount) { mutableDoubleStateOf(defaultWeight) }
+    var reps by rememberSaveable(item.sessionExerciseId, exerciseKey, workingCount) {
         mutableIntStateOf(
             item.workingSets.lastOrNull()?.let {
                 it.distanceMeters?.toInt() ?: it.durationSeconds ?: it.reps
             } ?: item.suggestion.lastReps ?: item.repMin,
         )
     }
-    var useMeters by rememberSaveable(item.sessionExerciseId, workingCount) {
-        mutableStateOf(item.workingSets.lastOrNull()?.distanceMeters != null)
+    var useMeters by rememberSaveable(item.sessionExerciseId, exerciseKey, workingCount) {
+        mutableStateOf(
+            item.workingSets.lastOrNull()?.distanceMeters != null ||
+                (item.workingSets.isEmpty() && item.suggestion.reason.contains(" м")),
+        )
     }
-    var rir by rememberSaveable(item.sessionExerciseId, workingCount) { mutableStateOf<RirLevel?>(null) }
+    var rir by rememberSaveable(item.sessionExerciseId, exerciseKey, workingCount) { mutableStateOf<RirLevel?>(null) }
     var showPainChips by rememberSaveable(item.sessionExerciseId) { mutableStateOf(false) }
     val painExpanded = showPainChips || painToday.isNotEmpty() || painWarning != null
     var editWeight by remember { mutableStateOf(false) }
@@ -764,23 +809,23 @@ private fun WorkoutExerciseCard(
                         IconButton(
                             onClick = onMoveUp,
                             enabled = canMoveUp,
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 Icons.Filled.KeyboardArrowUp,
                                 contentDescription = "Поднять упражнение выше",
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         IconButton(
                             onClick = onMoveDown,
                             enabled = canMoveDown,
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Опустить упражнение ниже",
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -802,6 +847,7 @@ private fun WorkoutExerciseCard(
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 },
+                modifier = Modifier.weight(1f, fill = false),
             ) {
                 Text(
                     text = if (painToday.isNotEmpty()) {
@@ -963,6 +1009,7 @@ private fun WorkoutExerciseCard(
             }
             if (timed && !distanceMode) {
                 TimedSetStopwatch(
+                    resetKey = "${item.sessionExerciseId}_${exerciseKey}_$workingCount",
                     targetMinSec = item.repMin,
                     targetMaxSec = item.repMax,
                     onApplySeconds = { measured -> reps = measured },
@@ -1085,14 +1132,21 @@ private fun WorkoutExerciseCard(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = {
-                    onLog(
-                        if (showWeight) weight else 0.0,
-                        if (timed) 0 else reps,
-                        if (timed && !distanceMode) reps else null,
-                        if (distanceMode) reps.toDouble() else null,
-                        rir,
-                        false,
-                    )
+                    if (reps <= 0) {
+                        onMessage(if (distanceMode) "Укажи расстояние" else if (timed) "Укажи время" else "Укажи повторы")
+                    } else if (showWeight && weight <= 0 && updateNeedsWeight(item)) {
+                        onMessage("Укажи вес или добавь снаряд в карточке")
+                    } else {
+                        onLog(
+                            if (showWeight) weight else 0.0,
+                            if (timed) 0 else reps,
+                            if (timed && !distanceMode) reps else null,
+                            if (distanceMode) reps.toDouble() else null,
+                            rir,
+                            false,
+                        )
+                        rir = null
+                    }
                 }) {
                     Text("Ещё подход", style = MaterialTheme.typography.bodySmall)
                 }
@@ -1166,14 +1220,15 @@ private fun WorkoutExerciseCard(
  */
 @Composable
 private fun TimedSetStopwatch(
+    resetKey: String,
     targetMinSec: Int,
     targetMaxSec: Int,
     onApplySeconds: (Int) -> Unit,
 ) {
-    var running by rememberSaveable { mutableStateOf(false) }
-    var accumulatedMs by rememberSaveable { mutableLongStateOf(0L) }
-    var startedElapsedMs by rememberSaveable { mutableLongStateOf(0L) }
-    var displaySec by remember { mutableIntStateOf((accumulatedMs / 1000L).toInt()) }
+    var running by rememberSaveable(resetKey) { mutableStateOf(false) }
+    var accumulatedMs by rememberSaveable(resetKey) { mutableLongStateOf(0L) }
+    var startedElapsedMs by rememberSaveable(resetKey) { mutableLongStateOf(0L) }
+    var displaySec by remember(resetKey) { mutableIntStateOf((accumulatedMs / 1000L).toInt()) }
 
     LaunchedEffect(running, startedElapsedMs, accumulatedMs) {
         if (!running) {
@@ -1272,7 +1327,9 @@ private fun CompactStepper(
             onClick = onMinus,
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier
+                .size(40.dp)
+                .semantics { contentDescription = "Уменьшить $label" },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Box(
@@ -1287,7 +1344,8 @@ private fun CompactStepper(
             modifier = Modifier
                 .weight(1f)
                 .clickableNoRipple(onClick)
-                .heightIn(min = 48.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -1295,18 +1353,24 @@ private fun CompactStepper(
                 label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     value,
-                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 Text(
                     unit,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 3.dp, bottom = 2.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 1.dp),
                 )
             }
         }
@@ -1314,7 +1378,7 @@ private fun CompactStepper(
             onClick = onPlus,
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(40.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(

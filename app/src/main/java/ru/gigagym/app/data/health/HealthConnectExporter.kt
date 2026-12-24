@@ -216,7 +216,7 @@ class HealthConnectExporter(
             val from = now.minus(2, ChronoUnit.DAYS)
             val sleepRecords = mutableListOf<SleepSessionRecord>()
             var pageToken: String? = null
-            repeat(MAX_SLEEP_PAGES) {
+            for (page in 0 until MAX_SLEEP_PAGES) {
                 val response = client.readRecords(
                     ReadRecordsRequest(
                         recordType = SleepSessionRecord::class,
@@ -226,7 +226,7 @@ class HealthConnectExporter(
                 )
                 sleepRecords += response.records
                 pageToken = response.pageToken
-                if (pageToken == null) return@repeat
+                if (pageToken == null) break
             }
             sleepRecords
                 .filter { it.endTime.isAfter(now.minus(1, ChronoUnit.DAYS)) }

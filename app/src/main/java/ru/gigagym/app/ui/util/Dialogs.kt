@@ -2,6 +2,8 @@ package ru.gigagym.app.ui.util
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -41,6 +43,7 @@ import ru.gigagym.app.domain.format
 import ru.gigagym.app.util.Dates
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FinishWorkoutDialog(
     onDismiss: () -> Unit,
@@ -57,10 +60,13 @@ fun FinishWorkoutDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text("Как самочувствие?", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     feelings.forEach { option ->
                         FilterChip(
                             selected = feeling == option,
@@ -90,6 +96,7 @@ fun FinishWorkoutDialog(
 }
 
 /** Общий диалог правки подхода: используется и во время тренировки, и в «Истории». */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditSetLogDialog(
     initialWeightKg: Double,
@@ -155,7 +162,10 @@ fun EditSetLogDialog(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     RirLevel.entries.forEach { option ->
                         FilterChip(
                             selected = rir == option,
@@ -283,22 +293,28 @@ fun PhotoSourceDialog(
         onDismissRequest = onDismiss,
         title = { Text("Фото") },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Выбери готовое фото из галереи или сними на камеру.", style = MaterialTheme.typography.bodyMedium)
-            }
-        },
-        confirmButton = {
-            Column {
-                TextButton(onClick = { onDismiss(); onGallery() }) { Text("Из галереи") }
-                TextButton(onClick = { onDismiss(); onCamera() }) { Text("Снять на камеру") }
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = { onDismiss(); onGallery() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Из галереи") }
+                OutlinedButton(
+                    onClick = { onDismiss(); onCamera() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Снять на камеру") }
                 if (onDelete != null) {
-                    TextButton(onClick = { onDismiss(); onDelete() }) {
+                    TextButton(
+                        onClick = { onDismiss(); onDelete() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text("Удалить фото", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
     )
 }
 /** Поле даты: кнопка открывает системный Material DatePicker вместо ручного ввода. */

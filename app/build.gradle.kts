@@ -18,8 +18,8 @@ android {
         applicationId = "ru.gigagym.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.13.0"
+        versionCode = 26
+        versionName = "1.13.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")
@@ -35,7 +35,10 @@ android {
         }
         val releaseStorePath = System.getenv("GIGAGYM_KEYSTORE_FILE")
             ?: keystoreProps.getProperty("storeFile")
-        val releaseStoreFile = releaseStorePath?.let(::File)?.takeIf { it.isFile }
+        val releaseStoreFile = releaseStorePath?.let { path ->
+            val direct = File(path)
+            if (direct.isAbsolute) direct else rootProject.file(path)
+        }?.takeIf { it.isFile }
         if (releaseStoreFile != null) {
             create("release") {
                 storeFile = releaseStoreFile

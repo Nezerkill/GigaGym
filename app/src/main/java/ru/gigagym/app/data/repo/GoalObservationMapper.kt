@@ -101,7 +101,8 @@ object GoalObservationMapper {
                 }
                 val date = Instant.ofEpochMilli(session.session.startedAt)
                     .atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt()
-                val quantity = selected.mapNotNull { quantity(it, expectedMode) }.minOrNull()
+                val quantities = selected.mapNotNull { quantity(it, expectedMode) }
+                val quantity = (if (targetSets != null) quantities.minOrNull() else quantities.maxOrNull())
                     ?: return@mapNotNull null
                 GoalObservation(
                     epochDay = date,

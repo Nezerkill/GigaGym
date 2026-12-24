@@ -348,15 +348,18 @@ class NutritionViewModel(
         )
     }
 
+    private var barcodeJob: kotlinx.coroutines.Job? = null
+
     /** Ищет продукт по штрихкоду сначала в локальном кэше Room, затем в Open Food Facts. */
     fun lookupBarcode(rawBarcode: String) {
+        barcodeJob?.cancel()
         val barcode = OpenFoodFactsClient.normalizeBarcode(rawBarcode)
         if (barcode == null) {
             _barcode.value = BarcodeUiState.Error("Штрихкод должен содержать от 6 до 18 цифр")
             return
         }
         _barcode.value = BarcodeUiState.Searching(barcode)
-        viewModelScope.launch {
+        barcodeJob = viewModelScope.launch {
             val cached = repository.foodProductByBarcode(barcode)
             if (cached != null) {
                 _barcode.value = BarcodeUiState.Found(cached, fromCache = true)
@@ -426,6 +429,8 @@ class NutritionViewModel(
     }
 
     fun clearBarcodeState() {
+        barcodeJob?.cancel()
+        barcodeJob = null
         _barcode.value = BarcodeUiState.Idle
     }
 

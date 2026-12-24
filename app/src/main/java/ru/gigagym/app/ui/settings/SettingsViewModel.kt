@@ -339,6 +339,10 @@ class SettingsViewModel(
 
     fun csvFileName(): String = backup.defaultFileName("history") + ".csv"
 
+    fun rescheduleReminders() {
+        reminders.reschedule()
+    }
+
     fun exportJson(uri: Uri) = viewModelScope.launch {
         if (_busy.value) return@launch
         _busy.value = true
@@ -377,9 +381,13 @@ class SettingsViewModel(
             }
         }.onSuccess { result ->
             if (result.success) {
+                restTimer?.skip()
+                workoutNotifier?.hide()
                 result.settings?.let(settings::applyImported)
                 repository.ensureCatalogSeeded()
                 reminders.reschedule()
+                autoFinish?.syncScheduleAsync()
+                autoBackup?.syncSchedule()
                 _messages.emit(
                     "Импорт готов: ${result.exercises.plural(Plurals.exercises)}, " +
                         "${result.sessions.plural(Plurals.sessions)}, ${result.sets.plural(Plurals.sets)}",
@@ -436,5 +444,5 @@ class SettingsViewModel(
     }
 
     private fun read(uri: Uri): String? =
-        contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        contentResolver.openInputStream(uri)?.use { BackupManager.readTextLimited(it) }
 }

@@ -21,8 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -42,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -219,11 +225,14 @@ internal fun ProgressPhotosCard(
                                 onClick = { onDeletePhoto(photo) },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(32.dp),
+                                    .padding(4.dp)
+                                    .size(36.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
                             ) {
                                 Icon(
                                     Icons.Filled.Delete,
                                     contentDescription = "Удалить фото прогресса",
+                                    tint = Color.White,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -283,7 +292,10 @@ private fun AddProgressPhotoDialog(
         onDismissRequest = onDismiss,
         title = { Text("Фото прогресса") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 DateField(label = "Дата", date = date, onChange = { date = it })
                 Text("Ракурс", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -330,7 +342,10 @@ private fun CompareProgressPhotosDialog(
         onDismissRequest = onDismiss,
         title = { Text("Сравнение: До / После") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     "Между снимками: $daysBetween дн.",
                     style = MaterialTheme.typography.bodySmall,
@@ -405,8 +420,18 @@ private fun ComparePhotoColumn(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onPrev, enabled = canPrev) { Text("‹") }
-            TextButton(onClick = onNext, enabled = canNext) { Text("›") }
+            IconButton(onClick = onPrev, enabled = canPrev, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Предыдущее фото",
+                )
+            }
+            IconButton(onClick = onNext, enabled = canNext, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Следующее фото",
+                )
+            }
         }
     }
 }

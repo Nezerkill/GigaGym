@@ -56,17 +56,24 @@ class AppContainer(context: Context) {
     val photos = PhotoStore(context)
     val reminders = ReminderScheduler(context, settings)
     val goalReminders = GoalReminderScheduler(context, repository)
-    val backup = BackupManager(
+    val backup: BackupManager = BackupManager(
         db = database,
         photos = photos,
+        onApplySettings = { imported ->
+            settings.applyImported(imported)
+        },
         onImported = {
+            restTimer.skip()
+            workoutNotifier.hide()
+            reminders.reschedule()
             goalReminders.rescheduleAll(clearDelivered = true)
             autoFinish.syncScheduleAsync()
+            autoBackup.syncSchedule()
             ru.gigagym.app.ui.widget.WidgetUpdater.request(context)
         },
         catalogLock = repository.seedMutex,
     )
-    val autoBackup = AutoBackupManager(context, settings, backup)
+    val autoBackup: AutoBackupManager = AutoBackupManager(context, settings, backup)
     val health = HealthConnectExporter(context, repository)
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

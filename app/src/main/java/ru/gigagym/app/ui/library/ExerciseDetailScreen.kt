@@ -1,6 +1,8 @@
 package ru.gigagym.app.ui.library
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -27,12 +29,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,8 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import ru.gigagym.app.data.media.machinePhoto
 import ru.gigagym.app.data.media.techniquePhoto
 import ru.gigagym.app.data.model.Equipment
@@ -70,6 +77,8 @@ fun ExerciseDetailScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     var photoDialogFor by remember { mutableStateOf<PhotoTarget?>(null) }
     var pendingCameraTarget by rememberSaveable { mutableStateOf<PhotoTarget?>(null) }
@@ -92,6 +101,28 @@ fun ExerciseDetailScreen(
         pendingCameraTarget = null
         cameraFile = null
     }
+    fun launchCameraFor(target: PhotoTarget) {
+        currentPhotoTarget = target
+        pendingCameraTarget = target
+        val file = cameraFileFor(context)
+        cameraFile = file
+        runCatching { camera.launch(cameraUri(context, file)) }
+            .onFailure {
+                file.delete()
+                cameraFile = null
+                pendingCameraTarget = null
+                scope.launch { snackbarHostState.showSnackbar("Камера недоступна") }
+            }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val target = pendingCameraTarget
+        if (granted && target != null) {
+            launchCameraFor(target)
+        } else {
+            pendingCameraTarget = null
+            scope.launch { snackbarHostState.showSnackbar("Нет доступа к камере") }
+        }
+    }
 
     val exercise = state.exercise
 
@@ -109,6 +140,7 @@ fun ExerciseDetailScreen(
                 }
             }
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         if (state.loading) {
@@ -331,16 +363,16 @@ fun ExerciseDetailScreen(
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onCamera = {
-                currentPhotoTarget = target
-                pendingCameraTarget = target
-                val file = cameraFileFor(context)
-                cameraFile = file
-                runCatching { camera.launch(cameraUri(context, file)) }
-                    .onFailure {
-                        file.delete()
-                        cameraFile = null
-                        pendingCameraTarget = null
-                    }
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPermission) {
+                    launchCameraFor(target)
+                } else {
+                    pendingCameraTarget = target
+                    cameraPermission.launch(Manifest.permission.CAMERA)
+                }
             },
             // Встроенное фото удалять нечего: «Удалить» показываем только для своего.
             onDelete = when (target) {

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
@@ -198,6 +199,8 @@ class WorkoutViewModel(
 
     private val elapsed = MutableStateFlow(0L)
     private var tickJob: Job? = null
+    private val logMutex = Mutex()
+    private val finishMutex = Mutex()
 
     private val _events = MutableSharedFlow<WorkoutEvent>(extraBufferCapacity = 4)
     val events: SharedFlow<WorkoutEvent> = _events.asSharedFlow()
@@ -321,50 +324,69 @@ class WorkoutViewModel(
         distanceMeters: Double? = null,
     ) {
         val sessionId = state.value.sessionId ?: return
-        // После последнего запланированного подхода отдых не нужен.
-        val remainingAfter = state.value.plannedSets - state.value.totalWorkingSets - 1
         viewModelScope.launch {
-            val number = if (isWarmup) {
-                item.sets.size + 1
-            } else {
-                item.sets.count { !it.isWarmup } + 1
-            }
-            repository.logSet(
-                sessionId = sessionId,
-                sessionExerciseId = item.sessionExerciseId,
-                exerciseId = item.exercise.id,
-                setNumber = number,
-                weightKg = weightKg,
-                reps = reps,
-                rir = rir,
-                isWarmup = isWarmup,
-                durationSeconds = durationSeconds,
-                distanceMeters = distanceMeters,
-            )
-            if (!isWarmup && remainingAfter > 0) {
-                val supersetNext = nextSupersetPartner(state.value.items, item)
-                if (supersetNext != null) {
-                    _events.tryEmit(
-                        WorkoutEvent.SupersetNext(
-                            sessionExerciseId = supersetNext.sessionExerciseId,
-                            exerciseName = supersetNext.exercise.name,
-                        ),
-                    )
+            if (!logMutex.tryLock()) return@launch
+            try {
+                val active = repository.activeSessionOnce() ?: return@launch
+                if (active.session.id != sessionId) return@launch
+                val existingForItem = active.sets.filter {
+                    it.sessionExerciseId == item.sessionExerciseId && it.exerciseId == item.exercise.id
+                }
+                val number = if (isWarmup) {
+                    (existingForItem.maxOfOrNull { it.setNumber } ?: 0) + 1
                 } else {
-                    restTimer.start(item.restSeconds, item.exercise.name)
+                    (existingForItem.filterNot { it.isWarmup }.maxOfOrNull { it.setNumber } ?: 0) + 1
                 }
-            }
-            // Живой рекорд: сравниваем оценку 1RM нового подхода с лучшим за всю историю
-            // и уже записанными рабочими подходами этой тренировки.
-            if (!isWarmup && reps > 0 && durationSeconds == null && distanceMeters == null) {
-                val newE1rm = Metrics.epley1Rm(weightKg, reps)
-                val sessionBest = item.workingSets
-                    .filter { it.reps > 0 && it.durationSeconds == null && it.distanceMeters == null }
-                    .maxOfOrNull { Metrics.epley1Rm(it.weightKg, it.reps) }
-                val best = listOfNotNull(item.bestE1rmKg, sessionBest).maxOrNull()
-                if (best != null && newE1rm > best + 0.05) {
-                    _events.tryEmit(WorkoutEvent.PersonalRecord(item.exercise.name, weightKg, reps))
+                val loggedId = repository.logSet(
+                    sessionId = sessionId,
+                    sessionExerciseId = item.sessionExerciseId,
+                    exerciseId = item.exercise.id,
+                    setNumber = number,
+                    weightKg = weightKg,
+                    reps = reps,
+                    rir = rir,
+                    isWarmup = isWarmup,
+                    durationSeconds = durationSeconds,
+                    distanceMeters = distanceMeters,
+                )
+                if (loggedId <= 0L) return@launch
+
+                // Считаем остаток по каждому упражнению отдельно: доп. подходы в одном
+                // упражнении не должны отключать таймер отдыха и суперсет для остальных.
+                val hasRemainingSets = state.value.items
+                    .filterNot { it.isSkipped }
+                    .any { entry ->
+                        val after = entry.workingSets.size +
+                            if (entry.sessionExerciseId == item.sessionExerciseId && !isWarmup) 1 else 0
+                        after < entry.plannedSets
+                    }
+                if (!isWarmup && hasRemainingSets) {
+                    val supersetNext = nextSupersetPartner(state.value.items, item)
+                    if (supersetNext != null) {
+                        _events.tryEmit(
+                            WorkoutEvent.SupersetNext(
+                                sessionExerciseId = supersetNext.sessionExerciseId,
+                                exerciseName = supersetNext.exercise.name,
+                            ),
+                        )
+                    } else {
+                        restTimer.start(item.restSeconds, item.exercise.name)
+                    }
                 }
+                // Живой рекорд: сравниваем оценку 1RM нового подхода с лучшим за всю историю
+                // и уже записанными рабочими подходами этой тренировки.
+                if (!isWarmup && reps > 0 && durationSeconds == null && distanceMeters == null) {
+                    val newE1rm = Metrics.epley1Rm(weightKg, reps)
+                    val sessionBest = item.workingSets
+                        .filter { it.reps > 0 && it.durationSeconds == null && it.distanceMeters == null }
+                        .maxOfOrNull { Metrics.epley1Rm(it.weightKg, it.reps) }
+                    val best = listOfNotNull(item.bestE1rmKg, sessionBest).maxOrNull()
+                    if (best != null && newE1rm > best + 0.05) {
+                        _events.tryEmit(WorkoutEvent.PersonalRecord(item.exercise.name, weightKg, reps))
+                    }
+                }
+            } finally {
+                logMutex.unlock()
             }
         }
     }
@@ -528,20 +550,30 @@ class WorkoutViewModel(
             return
         }
         viewModelScope.launch {
-            restTimer.skip()
-            workoutNotifier.hide()
-            if (repository.finishSession(sessionId, note, feeling)) {
-                if (settings.current.healthAutoExport) {
-                    // Экран закроется сразу после onFinished: экспорт не должен
-                    // отменяться вместе с viewModelScope.
-                    (appScope ?: CoroutineScope(Dispatchers.IO)).launch {
-                        runCatching { health.exportIfGranted() }
+            if (!finishMutex.tryLock()) return@launch
+            try {
+                restTimer.skip()
+                workoutNotifier.hide()
+                if (repository.finishSession(sessionId, note, feeling)) {
+                    if (settings.current.healthAutoExport) {
+                        // Экран закроется сразу после onFinished: экспорт не должен
+                        // отменяться вместе с viewModelScope.
+                        (appScope ?: CoroutineScope(Dispatchers.IO)).launch {
+                            runCatching { health.exportIfGranted() }
+                        }
+                    }
+                    onFinished(sessionId)
+                } else {
+                    val alreadyFinished = repository.sessionById(sessionId)?.session?.finishedAt != null
+                    if (alreadyFinished) {
+                        onFinished(sessionId)
+                    } else {
+                        // Пустая тренировка удалена и не попала в историю: сообщим об этом.
+                        _events.tryEmit(WorkoutEvent.WorkoutDiscarded)
                     }
                 }
-                onFinished(sessionId)
-            } else {
-                // Пустая тренировка удалена и не попала в историю: сообщим об этом.
-                _events.tryEmit(WorkoutEvent.WorkoutDiscarded)
+            } finally {
+                finishMutex.unlock()
             }
         }
     }

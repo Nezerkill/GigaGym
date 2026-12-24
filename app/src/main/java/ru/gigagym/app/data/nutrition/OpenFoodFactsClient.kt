@@ -1,5 +1,6 @@
 package ru.gigagym.app.data.nutrition
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -9,7 +10,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import ru.gigagym.app.BuildConfig
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.roundToInt
@@ -36,8 +40,12 @@ class OpenFoodFactsClient(
         val url = "https://world.openfoodfacts.org/api/v2/product/$barcode.json" +
             "?fields=product_name,product_name_ru,brands,nutriments,serving_quantity"
 
-        val (code, body) = runCatching { fetcher(url) }.getOrElse {
-            return@withContext BarcodeLookupResult.Failure("Нет связи с Open Food Facts: ${it.message ?: "ошибка сети"}")
+        val (code, body) = try {
+            fetcher(url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            return@withContext BarcodeLookupResult.Failure("Нет связи с Open Food Facts: ${failure.message ?: "ошибка сети"}")
         }
         if (code == 404) return@withContext BarcodeLookupResult.NotFound(barcode)
         if (code !in 200..299) {
@@ -104,11 +112,35 @@ class OpenFoodFactsClient(
 
         private fun JsonObject.num(key: String): Double? {
             val primitive = this[key] as? JsonPrimitive ?: return null
-            return primitive.doubleOrNull
+            val raw = primitive.doubleOrNull
                 ?: primitive.contentOrNull?.replace(',', '.')?.toDoubleOrNull()
+            return raw?.takeIf(Double::isFinite)
         }
 
-        private fun round1(value: Double): Double = (value * 10.0).roundToInt() / 10.0
+        private fun round1(value: Double): Double =
+            if (value.isFinite()) (value * 10.0).roundToInt() / 10.0 else 0.0
+
+        private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+        private fun readLimited(stream: InputStream?): String {
+            if (stream == null) return ""
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            stream.use { input ->
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    val allowed = minOf(read, MAX_RESPONSE_BYTES - total)
+                    if (allowed > 0) {
+                        out.write(buf, 0, allowed)
+                        total += allowed
+                    }
+                    if (total >= MAX_RESPONSE_BYTES) break
+                }
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
 
         private fun defaultFetch(url: String): Pair<Int, String> {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -116,13 +148,12 @@ class OpenFoodFactsClient(
                 connectTimeout = 10_000
                 readTimeout = 12_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "GigaGym/1.11.0 (Android; offline fitness diary)")
+                setRequestProperty("User-Agent", "GigaGym/${BuildConfig.VERSION_NAME} (Android; offline fitness diary)")
             }
             return try {
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                code to text
+                code to readLimited(stream)
             } finally {
                 conn.disconnect()
             }

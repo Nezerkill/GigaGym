@@ -269,6 +269,7 @@ interface SessionDao {
         INNER JOIN sessions s ON s.id = l.sessionId
         WHERE l.exerciseId IN (:exerciseIds)
           AND l.isWarmup = 0
+          AND l.isCompleted = 1
           AND s.finishedAt IS NOT NULL
           AND s.id != :excludeSessionId
         ORDER BY l.loggedAt ASC

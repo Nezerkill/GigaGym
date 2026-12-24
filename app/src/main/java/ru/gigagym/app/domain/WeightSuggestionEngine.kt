@@ -87,7 +87,7 @@ object WeightSuggestionEngine {
         val lastLine = if (plan.isTimed) {
             "В прошлый раз продержался ${lastSets.maxOf { it.durationSeconds!! }} с${rirSuffix(topWeightSets)}."
         } else {
-                "В прошлый раз ${lastWeight.format()} кг, " +
+            "В прошлый раз ${lastWeight.format()} кг, " +
                 topWeightSets.sortedBy { it.setNumber }.joinToString(", ") { quantity(it, plan.isTimed).toString() } +
                 rirSuffix(topWeightSets) + "."
         }

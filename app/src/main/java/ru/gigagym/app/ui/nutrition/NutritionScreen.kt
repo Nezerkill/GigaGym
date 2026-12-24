@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -220,7 +222,8 @@ fun NutritionScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -677,12 +680,14 @@ private fun NutritionAiCard(
     onOpenSettings: () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val showBody = expanded || description.isNotBlank() || photo != null || ai !is NutritionAiState.Idle
+    LaunchedEffect(ai) {
+        if (ai !is NutritionAiState.Idle) expanded = true
+    }
     AppCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !showBody },
+                .clickable { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -694,12 +699,12 @@ private fun NutritionAiCard(
                 )
             }
             Icon(
-                imageVector = if (showBody) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = if (showBody) "Свернуть оценку через Gemini" else "Раскрыть оценку через Gemini",
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "Свернуть оценку через Gemini" else "Раскрыть оценку через Gemini",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        AnimatedVisibility(visible = showBody) {
+        AnimatedVisibility(visible = expanded) {
             Column {
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(

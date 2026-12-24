@@ -232,17 +232,26 @@ class ExerciseEditorViewModel(
         }
     }
 
+    private var discarded = false
+
     /** Пользователь уходит без сохранения: убираем только файлы этой сессии. */
     fun discard() {
+        if (discarded) return
         val current = _state.value.exercise ?: return
         val toDelete = buildList {
             current.machinePhotoPath?.takeIf { it != originalMachinePhoto }?.let(::add)
             current.techniquePhotoPath?.takeIf { it != originalTechniquePhoto }?.let(::add)
         }
+        discarded = true
         if (toDelete.isEmpty()) return
         kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
             toDelete.forEach(photos::delete)
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        discard()
     }
 
     // ----------------------------------------------------------- служебное

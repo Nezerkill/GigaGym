@@ -3,6 +3,7 @@ package ru.gigagym.app.data.backup
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
@@ -92,7 +93,7 @@ class AutoBackupManager(
             settings.update { it.copy(autoBackupLastError = msg) }
             return@withContext AutoBackupOutcome.Failure(msg)
         }
-        val treeUri = runCatching { Uri.parse(current.autoBackupTreeUri) }.getOrNull()
+        val treeUri = runCatching { current.autoBackupTreeUri.toUri() }.getOrNull()
             ?: return@withContext recordError("Некорректный адрес папки")
         val dir = DocumentFile.fromTreeUri(appContext, treeUri)
         if (dir == null || !dir.isDirectory || !dir.canWrite()) {

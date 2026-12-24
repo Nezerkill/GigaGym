@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -90,7 +92,10 @@ fun BarcodeScannerDialog(
         onDismissRequest = onDismiss,
         title = { Text("Штрихкод продукта") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (hasCameraPermission && cameraError == null) {
                     Box(
                         modifier = Modifier
@@ -165,6 +170,8 @@ private fun CameraBarcodePreview(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val detected = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val reader = remember {
         MultiFormatReader().apply {
@@ -183,7 +190,11 @@ private fun CameraBarcodePreview(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            disposed.set(true)
+            // Неблокирующее освобождение уже привязанного провайдера; если future ещё не
+            // готов, listener увидит disposed == true и не будет биндить камеру.
+            runCatching { boundProvider?.unbindAll() }
+            boundProvider = null
             executor.shutdown()
         }
     }
@@ -197,8 +208,14 @@ private fun CameraBarcodePreview(
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener(
                 {
+                    if (disposed.get() || executor.isShutdown) return@addListener
                     runCatching {
                         val cameraProvider = providerFuture.get()
+                        if (disposed.get() || executor.isShutdown) {
+                            cameraProvider.unbindAll()
+                            return@runCatching
+                        }
+                        boundProvider = cameraProvider
                         val preview = Preview.Builder().build().also {
                             it.surfaceProvider = previewView.surfaceProvider
                         }
@@ -207,10 +224,12 @@ private fun CameraBarcodePreview(
                             .build()
                             .also { imageAnalysis ->
                                 imageAnalysis.setAnalyzer(executor) { proxy ->
-                                    decodeBarcodeFromProxy(proxy, reader)?.let { code ->
-                                        if (detected.compareAndSet(false, true)) {
-                                            ContextCompat.getMainExecutor(ctx).execute {
-                                                onDetected(code)
+                                    if (!disposed.get()) {
+                                        decodeBarcodeFromProxy(proxy, reader)?.let { code ->
+                                            if (detected.compareAndSet(false, true)) {
+                                                ContextCompat.getMainExecutor(ctx).execute {
+                                                    if (!disposed.get()) onDetected(code)
+                                                }
                                             }
                                         }
                                     }
@@ -225,7 +244,9 @@ private fun CameraBarcodePreview(
                             analysis,
                         )
                     }.onFailure { err ->
-                        onError("Не удалось открыть камеру: ${err.message ?: "устройство недоступно"}")
+                        if (!disposed.get()) {
+                            onError("Не удалось открыть камеру: ${err.message ?: "устройство недоступно"}")
+                        }
                     }
                 },
                 ContextCompat.getMainExecutor(ctx),

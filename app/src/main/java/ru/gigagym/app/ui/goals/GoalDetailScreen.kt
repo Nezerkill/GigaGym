@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,7 +63,10 @@ fun GoalDetailScreen(
         }
         val goal = state.goal!!
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -230,7 +234,7 @@ private fun CriterionCard(
                         onClick = {
                             val parsedValue = value.replace(',', '.').toDoubleOrNull()
                             if (parsedValue == null || !parsedValue.isFinite()) {
-                                error = "Введите числовой результат."
+                                error = "Введи числовой результат."
                             } else {
                                 recordTest(item.criterion.id, date.toEpochDay(), parsedValue, comment, feeling, pain)
                                 value = ""
@@ -256,5 +260,5 @@ private fun goalStatus(value: String): String = when (value) {
 }
 
 private fun dateLabel(epochDay: Long): String = runCatching {
-    LocalDate.ofEpochDay(epochDay).toString()
+    ru.gigagym.app.util.Dates.shortWithYear(LocalDate.ofEpochDay(epochDay))
 }.getOrDefault("—")

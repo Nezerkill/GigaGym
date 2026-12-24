@@ -332,6 +332,8 @@ class BackupManager(
     private val photos: PhotoStore,
     /** Общая блокировка с сидингом каталога, чтобы импорт и автосид не пересекались. */
     private val catalogLock: Mutex? = null,
+    /** Применяет импортированные настройки ДО пост-импортной пересинхронизации воркеров. */
+    private val onApplySettings: (SettingsState) -> Unit = {},
     /** Called after a successful import commits, outside the database transaction. */
     private val onImported: suspend () -> Unit = {},
 ) {
@@ -560,7 +562,10 @@ class BackupManager(
             goalStatusHistory = snap.statusHistory.map {
                 GoalStatusHistoryDto(it.id, it.goalId, it.status, it.epochDay)
             },
-            settings = settings,
+            settings = settings?.copy(
+                autoBackupTreeUri = "",
+                autoBackupLastError = "",
+            ),
         )
     }
 
@@ -617,8 +622,9 @@ class BackupManager(
             val sessionIds = uniqueSessionDtos.map { it.id }.toSet()
 
             exercises = uniqueExerciseDtos.map { dto ->
-                val minReps = dto.repMin.coerceIn(1, 600)
-                val maxReps = dto.repMax.coerceIn(minReps, 600)
+                val repLimit = if (dto.isTimed) 3_600 else 600
+                val minReps = dto.repMin.coerceIn(1, repLimit)
+                val maxReps = dto.repMax.coerceIn(minReps, repLimit)
                 ExerciseEntity(
                     id = dto.id,
                     name = dto.name.take(120),
@@ -677,12 +683,14 @@ class BackupManager(
                     programId = it.programId.takeIf { pid -> pid in programIds } ?: fallbackProgramId,
                 )
             }
+            val timedExerciseIds = exercises.filter { it.isTimed }.mapTo(mutableSetOf()) { it.id }
             val items = payload.templateItems
                 .filter { it.templateId in templateIds && it.exerciseId in exerciseIds }
                 .distinctBy { it.id }
                 .map {
-                    val minReps = it.repMin.coerceIn(1, 600)
-                    val maxReps = it.repMax.coerceIn(minReps, 600)
+                    val repLimit = if (it.exerciseId in timedExerciseIds) 3_600 else 600
+                    val minReps = it.repMin.coerceIn(1, repLimit)
+                    val maxReps = it.repMax.coerceIn(minReps, repLimit)
                     TemplateExerciseEntity(
                         id = it.id,
                         templateId = it.templateId,
@@ -713,8 +721,9 @@ class BackupManager(
                 .filter { it.sessionId in sessionIds && it.exerciseId in exerciseIds }
                 .distinctBy { it.id }
                 .map {
-                    val minReps = it.repMin.coerceIn(1, 600)
-                    val maxReps = it.repMax.coerceIn(minReps, 600)
+                    val repLimit = if (it.exerciseId in timedExerciseIds) 3_600 else 600
+                    val minReps = it.repMin.coerceIn(1, repLimit)
+                    val maxReps = it.repMax.coerceIn(minReps, repLimit)
                     SessionExerciseEntity(
                         id = it.id,
                         sessionId = it.sessionId,
@@ -752,9 +761,11 @@ class BackupManager(
                     )
                 }
             val weightsByDay = LinkedHashMap<Long, BodyWeightEntity>()
+            val weightIds = mutableSetOf<Long>()
             payload.bodyWeights.forEach { dto ->
                 val kg = dto.kg.finiteIn(20.0, 400.0) ?: return@forEach
-                weightsByDay[dto.epochDay] = BodyWeightEntity(dto.id, dto.epochDay, kg)
+                val safeId = if (dto.id > 0L && weightIds.add(dto.id)) dto.id else 0L
+                weightsByDay[dto.epochDay] = BodyWeightEntity(safeId, dto.epochDay, kg)
             }
             val weights = weightsByDay.values.toList()
             val cardio = payload.cardio.distinctBy { it.id }.map {
@@ -769,11 +780,13 @@ class BackupManager(
                 )
             }
             val painByKey = LinkedHashMap<Triple<Long, Long, String>, PainMarkEntity>()
+            val painIds = mutableSetOf<Long>()
             payload.painMarks
                 .filter { it.exerciseId in exerciseIds && PainTracking.parseZone(it.zone) != null }
                 .forEach { dto ->
+                    val safeId = if (dto.id > 0L && painIds.add(dto.id)) dto.id else 0L
                     painByKey[Triple(dto.exerciseId, dto.epochDay, dto.zone)] = PainMarkEntity(
-                        id = dto.id,
+                        id = safeId,
                         exerciseId = dto.exerciseId,
                         epochDay = dto.epochDay,
                         zone = dto.zone,
@@ -848,11 +861,13 @@ class BackupManager(
                     )
                 }
             val measurements = LinkedHashMap<Pair<Long, String>, BodyMeasurementEntity>()
+            val measurementIds = mutableSetOf<Long>()
             payload.bodyMeasurements.forEach { dto ->
                 if (dto.type !in MEASUREMENT_TYPES) return@forEach
                 val centimeters = dto.centimeters.finiteIn(0.0, 500.0) ?: return@forEach
+                val safeId = if (dto.id > 0L && measurementIds.add(dto.id)) dto.id else 0L
                 measurements[dto.epochDay to dto.type] = BodyMeasurementEntity(
-                    id = dto.id,
+                    id = safeId,
                     epochDay = dto.epochDay,
                     type = dto.type,
                     centimeters = centimeters,
@@ -874,15 +889,17 @@ class BackupManager(
                 )
             }
             val foodByBarcode = LinkedHashMap<String, FoodProductEntity>()
+            val foodIds = mutableSetOf<Long>()
             payload.foodProducts.forEach { dto ->
-                val barcode = dto.barcode.trim().take(32)
+                val barcode = dto.barcode.trim().take(64)
                 if (barcode.isEmpty()) return@forEach
+                val safeId = if (dto.id > 0L && foodIds.add(dto.id)) dto.id else 0L
                 foodByBarcode[barcode] = FoodProductEntity(
-                    id = dto.id,
+                    id = safeId,
                     barcode = barcode,
                     name = dto.name.trim().ifEmpty { barcode }.take(120),
                     brand = dto.brand.trim().take(80),
-                    kcalPer100g = dto.kcalPer100g.coerceIn(0, 1_500),
+                    kcalPer100g = dto.kcalPer100g.coerceIn(0, 2_000),
                     proteinPer100g = dto.proteinPer100g.finiteOr(0.0, 0.0, 100.0),
                     fatPer100g = dto.fatPer100g.finiteOr(0.0, 0.0, 100.0),
                     carbsPer100g = dto.carbsPer100g.finiteOr(0.0, 0.0, 100.0),
@@ -958,6 +975,13 @@ class BackupManager(
                 progressPhotos.map { it.photoPath }
             ).toSet()
         (existingPhotos - referencedPhotos).forEach(photos::delete)
+
+        // Применяем импортированные настройки ДО пост-импортной пересинхронизации
+        // (иначе autoFinish сработает по старым настройкам поверх новой активной сессии).
+        payload.settings?.let { imported ->
+            runCatching { onApplySettings(imported) }
+                .onFailure { Log.w("BackupManager", "Applying imported settings failed", it) }
+        }
 
         // The data is already committed; a rescheduling failure must not be
         // reported as a failed import. The next boot reschedules reminders.
@@ -1053,8 +1077,29 @@ class BackupManager(
          * 8 — программы тренировок (`programs`), кэш продуктов (`foodProducts`) и фото прогресса (`progressPhotos`).
          */
         const val SCHEMA_VERSION = 8
+        const val MAX_BACKUP_BYTES = 50L * 1024 * 1024
         private val GOAL_STATUSES = setOf("ACTIVE", "ACHIEVED", "DEFERRED")
         private val MEASUREMENT_TYPES = BodyMeasurementType.codes
         private const val MAX_PHOTO_BYTES = 8L * 1024 * 1024
+
+        /** Читает поток UTF-8 с жёстким лимитом размера, защищая от OOM на битых/огромных файлах. */
+        fun readTextLimited(
+            input: java.io.InputStream,
+            maxBytes: Long = MAX_BACKUP_BYTES,
+        ): String {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("Файл бэкапа слишком большой (лимит ${maxBytes / (1024 * 1024)} МБ)")
+                }
+                out.write(buf, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
     }
 }

@@ -191,7 +191,7 @@ fun MuscleBodyDiagram(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(groups, key = { it.name }) { group ->
-                val count = heatmapSets?.get(group)
+                val count = if (heatmapSets != null) (heatmapSets[group] ?: 0) else null
                 val chipText = if (count != null) "${group.shortLabel} · $count" else group.shortLabel
                 val heatDotColor = count?.let {
                     heatColorForSets(it, bodyFill, heatLow, heatMid, heatHigh)

@@ -695,7 +695,10 @@ private fun BodyMeasurementDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (measurement == null) "Добавить замер" else "Изменить замер") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("Область измерения")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

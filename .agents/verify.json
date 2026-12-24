@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "profile": "app",
+  "enabled": true,
+  "requireSpecBeforeWrite": false,
+  "maxContinuations": 4,
+  "runOnlyWhenDirty": true,
+  "forbidMarkersInAddedLines": [
+    "TODO",
+    "FIXME",
+    "XXX",
+    "HACK",
+    "PLACEHOLDER",
+    "NOT_IMPLEMENTED"
+  ],
+  "markerIgnorePaths": [
+    ".agents/",
+    "Agents/",
+    "docs/",
+    "*.md"
+  ],
+  "commands": [
+    {
+      "name": "gradle-test-lint-debug",
+      "cmd": "bash -lc 'CMD=\"LD_LIBRARY_PATH=\\${NIX_LD_LIBRARY_PATH:-/run/current-system/sw/share/nix-ld/lib} ./gradlew testDebugUnitTest lintDebug assembleDebug\"; if command -v distrobox-host-exec >/dev/null 2>&1; then distrobox-host-exec bash -lc \"cd $PWD && $CMD\"; else eval \"$CMD\"; fi'",
+      "whenExists": "gradlew",
+      "timeout": 300
+    }
+  ],
+  "manualChecklist": [
+    "Проверить на физическом Android-устройстве открытие клавиатуры в диалогах питания/целей/редактора упражнений на ширине 360dp",
+    "Проверить сканер штрихкодов и съёмку фото упражнения с нуля без предварительно выданного разрешения CAMERA",
+    "Проверить фоновое автозавершение тренировки, уведомление и кнопки +1 подход / Завершить в шторке",
+    "Проверить тап по виджету Начать тренировку после уведомления автозавершения"
+  ]
+}

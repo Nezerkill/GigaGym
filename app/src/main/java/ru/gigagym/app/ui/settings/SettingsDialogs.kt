@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,7 +45,10 @@ internal fun ReminderTimeDialog(
         onDismissRequest = onDismiss,
         title = { Text("Время напоминания") },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 TimePicker(state = picker)
             }
         },
@@ -68,7 +73,7 @@ internal fun PlateWeightsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Блины в зале") },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Калькулятор подберёт только отмеченные блины.",
                     style = MaterialTheme.typography.bodySmall,

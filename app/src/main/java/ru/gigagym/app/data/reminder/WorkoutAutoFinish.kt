@@ -11,6 +11,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -48,7 +49,8 @@ object WorkoutAutoFinishPolicy {
     }
 
     fun remainingDelayMillis(nowMillis: Long, lastActivityMillis: Long, timeoutMinutes: Int): Long {
-        val deadline = lastActivityMillis + clampTimeoutMinutes(timeoutMinutes) * 60_000L
+        val base = minOf(lastActivityMillis, nowMillis)
+        val deadline = base + clampTimeoutMinutes(timeoutMinutes) * 60_000L
         return (deadline - nowMillis).coerceAtLeast(MIN_SCHEDULE_DELAY_MILLIS)
     }
 
@@ -106,15 +108,15 @@ class WorkoutAutoFinishManager(
      * Проверяет активную тренировку: завершает её при истечении таймаута или
      * перепланирует фоновую проверку на оставшееся время.
      */
-    suspend fun checkAndSync(): AutoFinishOutcome = mutex.withLock {
+    suspend fun checkAndSync(fromWorker: Boolean = false): AutoFinishOutcome = mutex.withLock {
         val currentSettings = settings.current
         if (!currentSettings.autoFinishEnabled) {
-            scheduleWork(null)
+            if (!fromWorker) scheduleWork(null)
             return@withLock AutoFinishOutcome.Disabled
         }
         val active = repository.activeSessionOnce()
         if (active == null) {
-            scheduleWork(null)
+            if (!fromWorker) scheduleWork(null)
             return@withLock AutoFinishOutcome.NoActiveSession
         }
 
@@ -145,13 +147,25 @@ class WorkoutAutoFinishManager(
         )
         restTimer?.skip()
         workoutNotifier?.hide()
-        scheduleWork(null)
+        // Если вызвано изнутри WorkoutAutoFinishWorker, cancelUniqueWork отменил бы
+        // корутину текущего воркера прямо перед экспортом в Health Connect и уведомлением.
+        if (!fromWorker) scheduleWork(null)
 
         if (kept) {
             if (currentSettings.healthAutoExport) {
-                runCatching { health?.exportIfGranted() }
+                try {
+                    health?.exportIfGranted()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                }
             }
-            runCatching { notifyFinished(active.session.title, workingSets) }
+            try {
+                notifyFinished(active.session.title, workingSets)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
             AutoFinishOutcome.Finished(
                 sessionId = active.session.id,
                 title = active.session.title,
@@ -169,6 +183,8 @@ class WorkoutAutoFinishManager(
     companion object {
         const val WORK_NAME = "gigagym_workout_auto_finish"
         private const val NOTIFICATION_AUTO_FINISH = 2004
+        private const val REQ_AUTO_FINISH_OPEN = 2004
+        private const val ACTION_OPEN_AUTO_FINISHED = "ru.gigagym.app.OPEN_AUTO_FINISHED"
 
         private fun defaultScheduler(appContext: Context): (Long?) -> Unit = { delayMillis ->
             val wm = runCatching { WorkManager.getInstance(appContext) }.getOrNull()
@@ -189,8 +205,9 @@ class WorkoutAutoFinishManager(
             if (NotificationChannels.canPost(appContext)) {
                 val openIntent = PendingIntent.getActivity(
                     appContext,
-                    2,
+                    REQ_AUTO_FINISH_OPEN,
                     Intent(appContext, MainActivity::class.java).apply {
+                        action = ACTION_OPEN_AUTO_FINISHED
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_CLEAR_TOP or
                             Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -220,7 +237,7 @@ class WorkoutAutoFinishWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? GigaGymApp ?: return Result.failure()
-        app.container.autoFinish.checkAndSync()
+        app.container.autoFinish.checkAndSync(fromWorker = true)
         return Result.success()
     }
 }

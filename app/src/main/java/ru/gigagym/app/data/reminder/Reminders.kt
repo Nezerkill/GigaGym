@@ -22,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.gigagym.app.GigaGymApp
 import ru.gigagym.app.MainActivity
 import ru.gigagym.app.R
@@ -300,6 +302,9 @@ class ReminderScheduler(
         val state = settings.state.value
         if (!state.remindersEnabled || state.reminderDays.isEmpty()) return
         val now = LocalDateTime.now()
+        // Запас 60 с защищает от повторного срабатывания, если AlarmManager доставил
+        // напоминание на несколько миллисекунд раньше назначенного времени.
+        val minTrigger = now.plusSeconds(60)
         val today = now.toLocalDate()
         val startDate = if (isReminderPauseActive(state.remindersPausedUntilEpochDay, today.toEpochDay())) {
             LocalDate.ofEpochDay(state.remindersPausedUntilEpochDay)
@@ -314,7 +319,7 @@ class ReminderScheduler(
                 state.reminderHour.coerceIn(0, 23),
                 state.reminderMinute.coerceIn(0, 59),
             )
-            if (candidate.isAfter(now)) {
+            if (candidate.isAfter(minTrigger)) {
                 target = candidate
                 break
             }
@@ -404,10 +409,14 @@ class ReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val today = LocalDate.now()
-                val templates = app.container.repository.templatesOnce()
-                val title = templates.firstOrNull { it.dayOfWeek == today.dayOfWeek.value }?.name
-                    ?: "Ближайшая тренировка ждёт"
-                if (NotificationChannels.canPost(context)) {
+                val settingsState = app.container.settings.current
+                val shouldShow = settingsState.remindersEnabled &&
+                    !isReminderPauseActive(settingsState.remindersPausedUntilEpochDay, today.toEpochDay()) &&
+                    today.dayOfWeek.value in settingsState.reminderDays
+                if (shouldShow && NotificationChannels.canPost(context)) {
+                    val templates = app.container.repository.templatesOnce()
+                    val title = templates.firstOrNull { it.dayOfWeek == today.dayOfWeek.value }?.name
+                        ?: "Ближайшая тренировка ждёт"
                     NotificationManagerCompat.from(context).notify(
                         NOTIFICATION_TRAINING,
                         NotificationCompat.Builder(context, NotificationChannels.TRAINING)
@@ -442,7 +451,7 @@ class RestTimerReceiver : BroadcastReceiver() {
                 // Сначала сбрасываем состояние: finalize всегда снимает
                 // уведомление-отсчёт, даже без права на уведомления. Финальное
                 // уведомление постим после, иначе оно тут же было бы удалено.
-                app.container.restTimer.onAlarmFired()
+                if (!app.container.restTimer.onAlarmFired()) return
                 val alerts = app.container.reminders.restAlertPreferences()
                 if (alerts.shouldPostNotification(NotificationChannels.canPost(context))) {
                     val exercise = intent.getStringExtra(ReminderScheduler.EXTRA_EXERCISE).orEmpty()
@@ -558,8 +567,8 @@ class WorkoutStatusNotifier(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)
         if (canRepeatLastSet) {
             builder.addAction(0, "+1 подход", repeatSetIntent(context))
+            builder.addAction(0, "Завершить", finishWorkoutIntent(context))
         }
-        builder.addAction(0, "Завершить", finishWorkoutIntent(context))
         NotificationManagerCompat.from(context).notify(NOTIFICATION_WORKOUT, builder.build())
     }
 
@@ -603,48 +612,102 @@ class WorkoutNotificationActionReceiver : BroadcastReceiver() {
         }
         val pending = goAsync()
         val app = context.applicationContext as GigaGymApp
-        CoroutineScope(Dispatchers.IO).launch {
+        app.container.scope.launch {
             try {
-                when (action) {
-                    WorkoutStatusNotifier.ACTION_WORKOUT_REPEAT_SET -> {
-                        val active = app.container.repository.activeSessionOnce() ?: return@launch
-                        val last = lastRepeatableSet(active) ?: return@launch
-                        val nextNumber = active.workingSets.count {
-                            it.sessionExerciseId == last.sessionExerciseId && it.exerciseId == last.exerciseId
-                        } + 1
-                        app.container.repository.logSet(
-                            sessionId = active.session.id,
-                            sessionExerciseId = last.sessionExerciseId,
-                            exerciseId = last.exerciseId,
-                            setNumber = nextNumber,
-                            weightKg = last.weightKg,
-                            reps = last.reps,
-                            rir = last.rir,
-                            isWarmup = false,
-                            durationSeconds = last.durationSeconds,
-                            distanceMeters = last.distanceMeters,
-                        )
-                        val planned = active.sessionExercises
-                            .filterNot { it.isSkipped }
-                            .sumOf { it.plannedSets }
-                        val done = active.workingSets.size + 1
-                        app.container.workoutNotifier.show(
-                            title = active.session.title.ifBlank { "Тренировка" },
-                            text = "Подходов: $done из $planned",
-                            canRepeatLastSet = true,
-                        )
-                        if (done < planned) {
-                            val exercise = app.container.repository.exerciseById(last.exerciseId)
-                            app.container.restTimer.start(
-                                seconds = exercise?.restSeconds ?: 90,
-                                exerciseName = exercise?.name.orEmpty(),
+                actionMutex.withLock {
+                    when (action) {
+                        WorkoutStatusNotifier.ACTION_WORKOUT_REPEAT_SET -> {
+                            val active = app.container.repository.activeSessionOnce()
+                            if (active == null) {
+                                app.container.workoutNotifier.hide()
+                                return@withLock
+                            }
+                            val last = lastRepeatableSet(active)
+                            if (last == null) {
+                                val planned = active.sessionExercises
+                                    .filterNot { it.isSkipped }
+                                    .sumOf { it.plannedSets }
+                                app.container.workoutNotifier.show(
+                                    title = active.session.title.ifBlank { "Тренировка" },
+                                    text = "Подходов: 0 из $planned",
+                                    canRepeatLastSet = false,
+                                )
+                                return@withLock
+                            }
+                            val nextNumber = (
+                                active.workingSets
+                                    .filter { it.sessionExerciseId == last.sessionExerciseId && it.exerciseId == last.exerciseId }
+                                    .maxOfOrNull { it.setNumber } ?: 0
+                                ) + 1
+                            val loggedId = app.container.repository.logSet(
+                                sessionId = active.session.id,
+                                sessionExerciseId = last.sessionExerciseId,
+                                exerciseId = last.exerciseId,
+                                setNumber = nextNumber,
+                                weightKg = last.weightKg,
+                                reps = last.reps,
+                                rir = last.rir,
+                                isWarmup = false,
+                                durationSeconds = last.durationSeconds,
+                                distanceMeters = last.distanceMeters,
                             )
+                            if (loggedId <= 0L) {
+                                app.container.workoutNotifier.hide()
+                                return@withLock
+                            }
+                            val updated = app.container.repository.activeSessionOnce()
+                            if (updated == null) {
+                                app.container.workoutNotifier.hide()
+                                return@withLock
+                            }
+                            val activeItems = updated.orderedExercises.filterNot { it.isSkipped }
+                            val planned = activeItems.sumOf { it.plannedSets }
+                            val done = updated.workingSets.size
+                            val currentSe = activeItems.firstOrNull { it.id == last.sessionExerciseId }
+                            val partnerSe = currentSe?.supersetGroup?.let { group ->
+                                val groupItems = activeItems.filter { it.supersetGroup == group }
+                                val currentCount = updated.workingSets.count { it.sessionExerciseId == currentSe.id }
+                                groupItems.firstOrNull { partner ->
+                                    partner.id != currentSe.id &&
+                                        updated.workingSets.count { it.sessionExerciseId == partner.id } < partner.plannedSets &&
+                                        updated.workingSets.count { it.sessionExerciseId == partner.id } < currentCount
+                                }
+                            }
+                            val hasRemainingSets = activeItems.any { item ->
+                                updated.workingSets.count { it.sessionExerciseId == item.id } < item.plannedSets
+                            }
+                            val partnerName = partnerSe?.let { app.container.repository.exerciseById(it.exerciseId)?.name }
+                            val statusText = if (partnerName != null) {
+                                "Подходов: $done из $planned · далее: $partnerName"
+                            } else {
+                                "Подходов: $done из $planned"
+                            }
+                            app.container.workoutNotifier.show(
+                                title = updated.session.title.ifBlank { "Тренировка" },
+                                text = statusText,
+                                canRepeatLastSet = true,
+                            )
+                            if (partnerSe == null && hasRemainingSets) {
+                                val templateRest = updated.session.templateId?.let { tid ->
+                                    app.container.repository.template(tid)?.items
+                                        ?.firstOrNull { it.exerciseId == last.exerciseId }?.restSeconds
+                                }
+                                val exercise = app.container.repository.exerciseById(last.exerciseId)
+                                app.container.restTimer.start(
+                                    seconds = templateRest ?: exercise?.restSeconds ?: 90,
+                                    exerciseName = exercise?.name.orEmpty(),
+                                )
+                            }
                         }
-                    }
 
-                    WorkoutStatusNotifier.ACTION_WORKOUT_FINISH -> {
-                        val active = app.container.repository.activeSessionOnce()
-                        if (active != null) {
+                        WorkoutStatusNotifier.ACTION_WORKOUT_FINISH -> {
+                            val active = app.container.repository.activeSessionOnce()
+                            if (active == null) {
+                                app.container.workoutNotifier.hide()
+                                return@withLock
+                            }
+                            // Пустую сессию без рабочих подходов из шторки не удаляем молча.
+                            if (active.workingSets.isEmpty()) return@withLock
                             val kept = app.container.repository.finishSession(
                                 sessionId = active.session.id,
                                 note = active.session.note,
@@ -653,10 +716,13 @@ class WorkoutNotificationActionReceiver : BroadcastReceiver() {
                             app.container.restTimer.skip()
                             app.container.workoutNotifier.hide()
                             if (kept && app.container.settings.current.healthAutoExport) {
-                                runCatching { app.container.health.exportIfGranted() }
+                                try {
+                                    app.container.health.exportIfGranted()
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                }
                             }
-                        } else {
-                            app.container.workoutNotifier.hide()
                         }
                     }
                 }
@@ -669,6 +735,10 @@ class WorkoutNotificationActionReceiver : BroadcastReceiver() {
             }
         }
     }
+
+    private companion object {
+        val actionMutex = Mutex()
+    }
 }
 
 class BootReceiver : BroadcastReceiver() {
@@ -677,15 +747,27 @@ class BootReceiver : BroadcastReceiver() {
         val relevant = action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            (Build.VERSION.SDK_INT >= 31 && action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED)
         if (!relevant) return
         val app = context.applicationContext as GigaGymApp
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        app.container.scope.launch {
             try {
                 app.container.reminders.reschedule()
                 app.container.goalReminders.rescheduleAll()
                 app.container.autoFinish.checkAndSync()
+                // Восстанавливаем постоянное уведомление активной тренировки после перезагрузки.
+                val active = app.container.repository.activeSessionOnce()
+                if (active != null) {
+                    val planned = active.sessionExercises.filterNot { it.isSkipped }.sumOf { it.plannedSets }
+                    val done = active.workingSets.size
+                    app.container.workoutNotifier.show(
+                        title = active.session.title.ifBlank { "Тренировка" },
+                        text = "Подходов: $done из $planned",
+                        canRepeatLastSet = done > 0,
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

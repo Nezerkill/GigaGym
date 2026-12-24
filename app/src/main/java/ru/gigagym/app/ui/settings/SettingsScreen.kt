@@ -105,7 +105,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
         ActivityResultContracts.StartActivityForResult(),
     ) {
         exactAlarmGranted = ExactAlarms.isGranted(context)
-        if (!exactAlarmGranted) {
+        if (exactAlarmGranted) {
+            viewModel.rescheduleReminders()
+        } else {
             viewModel.notify("Без точного будильника уведомления могут опоздать")
         }
     }
@@ -150,7 +152,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     val healthReadPermissions = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
     ) { granted ->
-        if (granted.containsAll(viewModel.healthReadPermissions)) {
+        if (granted.any { it in viewModel.healthReadPermissions }) {
             viewModel.importHealth()
         } else {
             viewModel.notify("Без доступа к чтению данные из Health Connect не придут")
@@ -1169,13 +1171,22 @@ private fun ValueRow(title: String, value: String, onClick: () -> Unit) {
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 value,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
     }

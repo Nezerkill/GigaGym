@@ -81,7 +81,7 @@ fun GoalsScreen(
                     EmptyState(
                         title = if (state.showArchived) "В архиве пока пусто" else "Целей пока нет",
                         text = if (state.showArchived) "Достигнутые и отложенные цели появятся здесь."
-                        else "Создайте свою цель и добавьте критерии, по которым будете отслеживать результат.",
+                        else "Создай свою цель и добавь критерии, по которым будешь отслеживать результат.",
                     )
                 }
             } else {
@@ -117,7 +117,7 @@ private fun GoalCard(item: GoalListItemUi, onOpen: () -> Unit, onEdit: () -> Uni
             LinearProgressIndicator(progress = { item.percent / 100f }, modifier = Modifier.fillMaxWidth())
             Text(
                 text = when {
-                    item.nearestDeadlineEpochDay != null -> "Ближайший срок: ${LocalDate.ofEpochDay(item.nearestDeadlineEpochDay)}"
+                    item.nearestDeadlineEpochDay != null -> "Ближайший срок: ${ru.gigagym.app.util.Dates.shortWithYear(LocalDate.ofEpochDay(item.nearestDeadlineEpochDay))}"
                     item.goal.deadlineEpochDay != null && item.goal.status == "ACTIVE" -> "Срок прошёл"
                     else -> "Без срока"
                 },

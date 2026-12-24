@@ -352,10 +352,15 @@ fun TodayScreen(
                         )
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val activeSession = state.active
                             BigButton(
-                                text = "Тренироваться",
+                                text = if (activeSession != null) "Открыть тренировку" else "Тренироваться",
                                 onClick = {
-                                    startWorkoutWithPermission(state.nearest?.templateId)
+                                    if (activeSession != null) {
+                                        onResumeWorkout(activeSession.id)
+                                    } else {
+                                        startWorkoutWithPermission(state.nearest?.templateId)
+                                    }
                                 },
                                 modifier = Modifier.weight(1.25f),
                             )

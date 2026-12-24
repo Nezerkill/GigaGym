@@ -220,11 +220,21 @@ class RestTimer(
         }
     }
 
-    /** Вызывается RestTimerReceiver, когда сработал будильник конца отдыха. */
-    fun onAlarmFired() = synchronized(lock) {
+    /**
+     * Вызывается RestTimerReceiver, когда сработал будильник конца отдыха.
+     * Возвращает false, если будильник запоздал от прошлого отдыха, а сейчас уже
+     * идёт новый активный таймер с будущим дедлайном.
+     */
+    fun onAlarmFired(): Boolean = synchronized(lock) {
+        val current = _state.value
+        val deadline = deadlineMs
+        if (current.isResting && deadline != null && deadline - now() > 1_500L) {
+            return@synchronized false
+        }
         ticker?.cancel()
         ticker = null
-        finalizeLocked()
+        finalizeLocked(cancelAlarm = false)
+        true
     }
 
     private fun runTicker() = synchronized(lock) {
@@ -259,11 +269,12 @@ class RestTimer(
         return if (diff <= 0) 0 else ((diff + 999L) / 1000L).toInt()
     }
 
-    private fun finalizeLocked() {
+    private fun finalizeLocked(cancelAlarm: Boolean = true) {
         val wasResting = _state.value.isResting
         deadlineMs = null
         _state.value = RestTimerState()
         store.clear()
+        if (cancelAlarm) host.cancelAlarm()
         // Отсчёт снимаем всегда, даже без права на уведомления и когда
         // состояние уже пусто (после смерти процесса уведомление могло
         // остаться висеть).
