@@ -62,7 +62,8 @@ class SettingsViewModel(
     private val autoFinish: WorkoutAutoFinishManager? = null,
 ) : ViewModel() {
 
-    private val contentResolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val contentResolver = appContext.contentResolver
 
     private val _hasGeminiKey = MutableStateFlow(geminiKeys.hasKey)
     val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
@@ -127,9 +128,15 @@ class SettingsViewModel(
 
     // ------------------------------------------------------------ оформление
 
-    fun setTheme(mode: ThemeMode) = settings.update { it.copy(themeMode = mode) }
+    fun setTheme(mode: ThemeMode) {
+        settings.update { it.copy(themeMode = mode) }
+        ru.gigagym.app.ui.widget.WidgetUpdater.request(appContext)
+    }
 
-    fun setDynamicColor(value: Boolean) = settings.update { it.copy(dynamicColor = value) }
+    fun setDynamicColor(value: Boolean) {
+        settings.update { it.copy(dynamicColor = value) }
+        ru.gigagym.app.ui.widget.WidgetUpdater.request(appContext)
+    }
 
     fun setKeepScreenOn(value: Boolean) = settings.update { it.copy(keepScreenOn = value) }
 
@@ -412,6 +419,7 @@ class SettingsViewModel(
         runCatching {
             restTimer?.skip()
             workoutNotifier?.hide()
+            settings.clearWarmupDone()
             val result = withContext(Dispatchers.IO) {
                 repository.resetAllData().also { backup.clearSavedPhotos() }
             }

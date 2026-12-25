@@ -6,8 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.widget.RemoteViews
+import androidx.annotation.ColorInt
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +23,7 @@ import kotlinx.coroutines.withContext
 import ru.gigagym.app.GigaGymApp
 import ru.gigagym.app.MainActivity
 import ru.gigagym.app.R
+import ru.gigagym.app.data.model.ThemeMode
 import ru.gigagym.app.domain.Deload
 import ru.gigagym.app.domain.PlanDay
 import ru.gigagym.app.domain.Schedule
@@ -41,7 +46,80 @@ private data class WidgetSnapshot(
     val upcoming: List<UpcomingUi>,
     val button: WidgetButton? = null,
     val buttonTemplateId: Long? = null,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = false,
 )
+
+/** Контрастная палитра виджета: либо Material You от обоев (API 31+), либо фирменная GigaGym. */
+internal data class WidgetPalette(
+    @param:ColorInt val background: Int,
+    @param:ColorInt val text: Int,
+    @param:ColorInt val muted: Int,
+    @param:ColorInt val accent: Int,
+    @param:ColorInt val onAccent: Int,
+    @param:ColorInt val track: Int,
+    @param:ColorInt val divider: Int,
+)
+
+internal fun isDarkThemeForWidget(themeMode: ThemeMode, systemNight: Boolean): Boolean = when (themeMode) {
+    ThemeMode.DARK -> true
+    ThemeMode.LIGHT -> false
+    ThemeMode.SYSTEM -> systemNight
+}
+
+internal fun resolveWidgetPalette(
+    context: Context,
+    themeMode: ThemeMode,
+    dynamicColor: Boolean,
+): WidgetPalette {
+    val systemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val dark = isDarkThemeForWidget(themeMode, systemNight)
+    if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        return if (dark) {
+            WidgetPalette(
+                background = ContextCompat.getColor(context, android.R.color.system_neutral1_900),
+                text = ContextCompat.getColor(context, android.R.color.system_neutral1_100),
+                muted = ContextCompat.getColor(context, android.R.color.system_neutral2_300),
+                accent = ContextCompat.getColor(context, android.R.color.system_accent1_200),
+                onAccent = ContextCompat.getColor(context, android.R.color.system_accent1_900),
+                track = ContextCompat.getColor(context, android.R.color.system_neutral2_700),
+                divider = ContextCompat.getColor(context, android.R.color.system_neutral2_700),
+            )
+        } else {
+            WidgetPalette(
+                background = ContextCompat.getColor(context, android.R.color.system_neutral1_50),
+                text = ContextCompat.getColor(context, android.R.color.system_neutral1_900),
+                muted = ContextCompat.getColor(context, android.R.color.system_neutral2_700),
+                accent = ContextCompat.getColor(context, android.R.color.system_accent1_600),
+                onAccent = ContextCompat.getColor(context, android.R.color.system_neutral1_0),
+                track = ContextCompat.getColor(context, android.R.color.system_neutral2_200),
+                divider = ContextCompat.getColor(context, android.R.color.system_neutral2_200),
+            )
+        }
+    }
+    return if (dark) {
+        WidgetPalette(
+            background = 0xFF171D1A.toInt(),
+            text = 0xFFDEE4DF.toInt(),
+            muted = 0xFFBFC9C1.toInt(),
+            accent = 0xFF8BD6B6.toInt(),
+            onAccent = 0xFF003828.toInt(),
+            track = 0xFF3F4942.toInt(),
+            divider = 0xFF3F4942.toInt(),
+        )
+    } else {
+        WidgetPalette(
+            background = 0xFFF1F5F1.toInt(),
+            text = 0xFF191C1A.toInt(),
+            muted = 0xFF404942.toInt(),
+            accent = 0xFF16624A.toInt(),
+            onAccent = 0xFFFFFFFF.toInt(),
+            track = 0xFFC0C9C0.toInt(),
+            divider = 0xFFDBE5DC.toInt(),
+        )
+    }
+}
 
 /** Кнопка быстрого старта в виджете. */
 internal enum class WidgetButton(val label: String) {
@@ -227,6 +305,8 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
                     todayTemplateId = todayTemplate?.template?.id,
                 ),
                 buttonTemplateId = todayTemplate?.template?.id,
+                themeMode = settingsState.themeMode,
+                dynamicColor = settingsState.dynamicColor,
             )
         }
 
@@ -262,7 +342,40 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
                     "Серия начнётся с первой тренировки"
                 },
             )
+            val palette = resolveWidgetPalette(context, snapshot.themeMode, snapshot.dynamicColor)
+            views.setInt(R.id.widget_icon, "setColorFilter", palette.accent)
+            views.setTextColor(R.id.widget_status, palette.muted)
+            views.setTextColor(R.id.widget_title, palette.text)
+            views.setTextColor(R.id.widget_progress, palette.accent)
+            views.setTextColor(
+                R.id.widget_streak,
+                if (snapshot.streakWeeks > 0) palette.accent else palette.muted,
+            )
+            views.setTextColor(R.id.widget_button, palette.onAccent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setColorStateList(
+                    R.id.widget_root,
+                    "setBackgroundTintList",
+                    ColorStateList.valueOf(palette.background),
+                )
+                views.setColorStateList(
+                    R.id.widget_button,
+                    "setBackgroundTintList",
+                    ColorStateList.valueOf(palette.accent),
+                )
+                views.setColorStateList(
+                    R.id.widget_bar,
+                    "setProgressTintList",
+                    ColorStateList.valueOf(palette.accent),
+                )
+                views.setColorStateList(
+                    R.id.widget_bar,
+                    "setProgressBackgroundTintList",
+                    ColorStateList.valueOf(palette.track),
+                )
+            }
             if (expanded) {
+                views.setInt(R.id.widget_divider, "setBackgroundColor", palette.divider)
                 val rows = intArrayOf(
                     R.id.widget_upcoming_1,
                     R.id.widget_upcoming_2,
@@ -275,17 +388,10 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
                     } else {
                         views.setViewVisibility(id, android.view.View.VISIBLE)
                         views.setTextViewText(id, "${item.whenText} · ${item.name}")
+                        views.setTextColor(id, palette.text)
                     }
                 }
             }
-            // Серия с прогрессом — акцентным цветом, иначе приглушённым.
-            views.setTextColor(
-                R.id.widget_streak,
-                ContextCompat.getColor(
-                    context,
-                    if (snapshot.streakWeeks > 0) R.color.widget_accent else R.color.widget_muted,
-                ),
-            )
             val button = snapshot.button
             if (button == null) {
                 views.setViewVisibility(R.id.widget_button, android.view.View.GONE)

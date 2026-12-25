@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: colorPrimaryDark в динамической теме — тёмный оттенок
-     статус-бара, для трека берём colorForeground с прозрачностью. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:id="@android:id/background"
-        android:alpha="0.3">
+    <item android:id="@android:id/background">
         <shape android:shape="rectangle">
             <corners android:radius="4dp" />
-            <solid android:color="?android:attr/colorForeground" />
+            <solid android:color="?android:attr/colorPrimaryDark" />
         </shape>
     </item>
     <item android:id="@android:id/progress">

@@ -18,8 +18,8 @@ android {
         applicationId = "ru.gigagym.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.13.1"
+        versionCode = 27
+        versionName = "1.13.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")

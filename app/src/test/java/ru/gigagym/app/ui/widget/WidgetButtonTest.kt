@@ -25,4 +25,12 @@ class WidgetButtonTest {
     fun `rest day hides button`() {
         assertNull(widgetButton(active = false, finishedToday = false, todayTemplateId = null))
     }
+
+    @Test
+    fun `widget dark mode follows explicit setting or system night`() {
+        assertEquals(true, isDarkThemeForWidget(ru.gigagym.app.data.model.ThemeMode.DARK, systemNight = false))
+        assertEquals(false, isDarkThemeForWidget(ru.gigagym.app.data.model.ThemeMode.LIGHT, systemNight = true))
+        assertEquals(true, isDarkThemeForWidget(ru.gigagym.app.data.model.ThemeMode.SYSTEM, systemNight = true))
+        assertEquals(false, isDarkThemeForWidget(ru.gigagym.app.data.model.ThemeMode.SYSTEM, systemNight = false))
+    }
 }

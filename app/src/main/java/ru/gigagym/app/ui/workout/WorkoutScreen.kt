@@ -131,7 +131,6 @@ fun WorkoutScreen(
             showFinish = true
         }
     }
-    var showGeneralWarmup by rememberSaveable { mutableStateOf(true) }
     var supersetFocusId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
     var editingSet by remember { mutableStateOf<WorkSetUi?>(null) }
@@ -199,7 +198,7 @@ fun WorkoutScreen(
                     supersetFocusId = event.sessionExerciseId
                     val targetIdx = state.items.indexOfFirst { it.sessionExerciseId == event.sessionExerciseId }
                     if (targetIdx >= 0) {
-                        val headerOffset = (if (showGeneralWarmup) 1 else 0) + (if (state.deloadActive) 1 else 0)
+                        val headerOffset = (if (state.showGeneralWarmup) 1 else 0) + (if (state.deloadActive) 1 else 0)
                         scope.launch { listState.animateScrollToItem(targetIdx + headerOffset) }
                     }
                     scope.launch {
@@ -281,11 +280,11 @@ fun WorkoutScreen(
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (showGeneralWarmup) {
+                if (state.showGeneralWarmup) {
                     item(key = "general-warmup") {
                         GeneralWarmupCard(
                             onStartTimer = { viewModel.startWarmupTimer() },
-                            onDone = { showGeneralWarmup = false },
+                            onDone = { viewModel.dismissGeneralWarmup() },
                         )
                     }
                 }

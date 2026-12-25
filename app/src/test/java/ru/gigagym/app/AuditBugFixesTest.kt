@@ -378,4 +378,32 @@ class AuditBugFixesTest {
         )
         assertEquals(10, record!!.bestWeightReps)
     }
+
+    @Test
+    fun `dismissed general warmup stays hidden across AppSettings reload and resets for next session`() {
+        settings.markWarmupDone(42L)
+        val reloaded = AppSettings(context)
+        assertEquals(42L, reloaded.warmupDoneSessionId.value)
+
+        reloaded.clearWarmupDone()
+        assertEquals(0L, reloaded.warmupDoneSessionId.value)
+    }
+
+    @Test
+    fun `widget palette uses contrasting light accent on dark background and dark accent on light`() {
+        val darkPalette = ru.gigagym.app.ui.widget.resolveWidgetPalette(
+            context = context,
+            themeMode = ru.gigagym.app.data.model.ThemeMode.DARK,
+            dynamicColor = false,
+        )
+        val lightPalette = ru.gigagym.app.ui.widget.resolveWidgetPalette(
+            context = context,
+            themeMode = ru.gigagym.app.data.model.ThemeMode.LIGHT,
+            dynamicColor = false,
+        )
+        assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(darkPalette.accent, darkPalette.background) >= 7.0)
+        assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(darkPalette.text, darkPalette.background) >= 10.0)
+        assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(lightPalette.accent, lightPalette.background) >= 4.5)
+        assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(lightPalette.text, lightPalette.background) >= 10.0)
+    }
 }

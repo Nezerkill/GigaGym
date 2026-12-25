@@ -112,6 +112,7 @@ data class WorkoutUiState(
     val startedAt: Long = 0,
     val items: List<WorkoutItemUi> = emptyList(),
     val deloadActive: Boolean = false,
+    val showGeneralWarmup: Boolean = false,
     val exerciseById: Map<Long, ExerciseEntity> = emptyMap(),
 ) {
     val hasSession: Boolean get() = sessionId != null
@@ -185,6 +186,7 @@ private data class Core(
     val templates: List<TemplateWithExercises>,
     val delta: Double?,
     val plateWeightsKg: Set<Double>,
+    val warmupDoneSessionId: Long,
 )
 
 class WorkoutViewModel(
@@ -210,8 +212,8 @@ class WorkoutViewModel(
         repository.exercises,
         repository.sessions,
         repository.templates,
-        settings.state,
-    ) { session, exercises, sessions, templates, settingsState ->
+        combine(settings.state, settings.warmupDoneSessionId, ::Pair),
+    ) { session, exercises, sessions, templates, (settingsState, warmupDoneId) ->
         val today = LocalDate.now()
         val deloadActive = settingsState.deloadWeekStartEpochDay == Schedule.weekStart(today).toEpochDay() &&
             settingsState.deloadEnabled
@@ -222,6 +224,7 @@ class WorkoutViewModel(
             templates = templates,
             delta = if (deloadActive) 0.75 else null,
             plateWeightsKg = settingsState.plateWeightsKg,
+            warmupDoneSessionId = warmupDoneId,
         )
     }
 
@@ -474,6 +477,12 @@ class WorkoutViewModel(
         restTimer.start(seconds, "Общая разминка")
     }
 
+    /** Помечает общую разминку выполненной для текущей тренировки (переживает перезаход). */
+    fun dismissGeneralWarmup() {
+        val sessionId = state.value.sessionId ?: return
+        settings.markWarmupDone(sessionId)
+    }
+
     fun addRest(seconds: Int) {
         restTimer.add(seconds)
     }
@@ -696,6 +705,7 @@ class WorkoutViewModel(
             startedAt = session.session.startedAt,
             items = items,
             deloadActive = c.delta != null,
+            showGeneralWarmup = session.workingSets.isEmpty() && c.warmupDoneSessionId != session.session.id,
             exerciseById = exerciseById,
         )
     }

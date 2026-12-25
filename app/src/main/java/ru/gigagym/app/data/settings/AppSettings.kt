@@ -67,6 +67,21 @@ class AppSettings(context: Context) {
     private val _state = MutableStateFlow(load())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
 
+    private val _warmupDoneSessionId = MutableStateFlow(prefs.getLong(KEY_WARMUP_DONE_SESSION, 0L))
+    /** ID активной тренировки, для которой общая разминка уже отмечена выполненной. */
+    val warmupDoneSessionId: StateFlow<Long> = _warmupDoneSessionId.asStateFlow()
+
+    fun markWarmupDone(sessionId: Long) {
+        if (sessionId <= 0L) return
+        prefs.edit { putLong(KEY_WARMUP_DONE_SESSION, sessionId) }
+        _warmupDoneSessionId.value = sessionId
+    }
+
+    fun clearWarmupDone() {
+        prefs.edit { remove(KEY_WARMUP_DONE_SESSION) }
+        _warmupDoneSessionId.value = 0L
+    }
+
     val current: SettingsState get() = _state.value
 
     private fun load(): SettingsState {
@@ -134,5 +149,6 @@ class AppSettings(context: Context) {
 
     companion object {
         private const val KEY = "state"
+        private const val KEY_WARMUP_DONE_SESSION = "warmup_done_session_id"
     }
 }
