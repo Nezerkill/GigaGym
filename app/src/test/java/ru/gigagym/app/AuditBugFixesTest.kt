@@ -406,4 +406,45 @@ class AuditBugFixesTest {
         assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(lightPalette.accent, lightPalette.background) >= 4.5)
         assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(lightPalette.text, lightPalette.background) >= 10.0)
     }
+
+    @Test
+    fun `per-exercise weight step updates independently and validates bounds`() = runBlocking {
+        val firstId = repository.upsertExercise(
+            ExerciseEntity(
+                name = "Жим лёжа",
+                muscleGroup = MuscleGroup.CHEST,
+                equipment = Equipment.BARBELL,
+                weightStepKg = 2.5,
+                repMin = 6,
+                repMax = 10,
+                restSeconds = 120,
+                instructions = "",
+            ),
+        )
+        val secondId = repository.upsertExercise(
+            ExerciseEntity(
+                name = "Разведение гантелей",
+                muscleGroup = MuscleGroup.CHEST,
+                equipment = Equipment.DUMBBELL,
+                weightStepKg = 2.0,
+                repMin = 10,
+                repMax = 15,
+                restSeconds = 60,
+                instructions = "",
+            ),
+        )
+
+        repository.updateExerciseWeightStep(firstId, 5.0)
+        assertEquals(5.0, repository.exerciseById(firstId)!!.weightStepKg, 0.0001)
+        assertEquals(2.0, repository.exerciseById(secondId)!!.weightStepKg, 0.0001)
+
+        repository.updateExerciseWeightStep(secondId, 0.1)
+        assertEquals(0.25, repository.exerciseById(secondId)!!.weightStepKg, 0.0001)
+
+        repository.updateExerciseWeightStep(secondId, 120.0)
+        assertEquals(50.0, repository.exerciseById(secondId)!!.weightStepKg, 0.0001)
+
+        repository.updateExerciseWeightStep(secondId, Double.NaN)
+        assertEquals(50.0, repository.exerciseById(secondId)!!.weightStepKg, 0.0001)
+    }
 }

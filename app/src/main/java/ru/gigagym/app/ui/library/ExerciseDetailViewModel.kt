@@ -80,6 +80,13 @@ class ExerciseDetailViewModel(
         }
     }
 
+    /** Меняет индивидуальный шаг веса для этого упражнения. */
+    fun setWeightStep(stepKg: Double) {
+        viewModelScope.launch {
+            repository.updateExerciseWeightStep(exerciseId, stepKg)
+        }
+    }
+
     fun setPhoto(uri: Uri, target: PhotoTarget) {
         viewModelScope.launch {
             val path = withContext(Dispatchers.IO) { photos.saveFromUri(uri) } ?: return@launch

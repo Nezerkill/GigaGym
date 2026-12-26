@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,6 +66,7 @@ import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
 import ru.gigagym.app.ui.util.ConfirmDialog
 import ru.gigagym.app.ui.util.PhotoSourceDialog
+import ru.gigagym.app.ui.util.WeightStepDialog
 import ru.gigagym.app.util.Dates
 import java.io.File
 import java.time.LocalDate
@@ -85,6 +88,7 @@ fun ExerciseDetailScreen(
     var cameraFile by rememberSaveable { mutableStateOf<File?>(null) }
     var currentPhotoTarget by rememberSaveable { mutableStateOf<PhotoTarget?>(null) }
     var confirmArchive by remember { mutableStateOf(false) }
+    var editWeightStep by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = currentPhotoTarget
@@ -205,10 +209,20 @@ fun ExerciseDetailScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
-                        if (!exercise.isTimed) {
-                            Column(Modifier.weight(1f)) {
+                        if (!(exercise.isTimed && exercise.equipment == Equipment.BODYWEIGHT)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { editWeightStep = true }
+                                    .padding(vertical = 2.dp),
+                            ) {
                                 Text("Шаг веса", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${exercise.weightStepKg.format()} кг", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${exercise.weightStepKg.format()} кг",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                         Column(Modifier.weight(1f)) {
@@ -393,6 +407,19 @@ fun ExerciseDetailScreen(
                 viewModel.archive(onBack)
             },
             onDismiss = { confirmArchive = false },
+        )
+    }
+
+    val currentExercise = exercise
+    if (editWeightStep && currentExercise != null) {
+        WeightStepDialog(
+            initialKg = currentExercise.weightStepKg,
+            exerciseName = currentExercise.name,
+            onDismiss = { editWeightStep = false },
+            onConfirm = { newStep ->
+                editWeightStep = false
+                viewModel.setWeightStep(newStep)
+            },
         )
     }
 }

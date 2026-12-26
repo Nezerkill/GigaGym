@@ -184,4 +184,24 @@ class ComposeScreensSmokeTest {
         composeRule.onNodeWithText("Оценка через Gemini").performClick()
         composeRule.onNodeWithText("Оценить").assertIsDisplayed()
     }
+
+    @Test
+    fun `weight step dialog lets user pick preset and confirms new step`() {
+        var confirmed: Double? = null
+        composeRule.setContent {
+            MaterialTheme {
+                ru.gigagym.app.ui.util.WeightStepDialog(
+                    initialKg = 2.5,
+                    exerciseName = "Жим лёжа",
+                    onDismiss = {},
+                    onConfirm = { confirmed = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Шаг веса · Жим лёжа").assertIsDisplayed()
+        composeRule.onNodeWithText("5 кг").performClick()
+        composeRule.onNodeWithText("Сохранить").performClick()
+        assertEquals(5.0, confirmed!!, 0.0001)
+    }
 }

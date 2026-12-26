@@ -196,6 +196,14 @@ class GymRepository(
         notifyChanged()
     }
 
+    /** Меняет шаг веса конкретного упражнения в допустимых пределах (0,25–50 кг). */
+    suspend fun updateExerciseWeightStep(id: Long, weightStepKg: Double) {
+        if (!weightStepKg.isFinite()) return
+        val clamped = weightStepKg.coerceIn(0.25, 50.0)
+        exerciseDao.setWeightStep(id, clamped)
+        notifyChanged()
+    }
+
     suspend fun setMachinePhoto(id: Long, path: String?) = exerciseDao.setMachinePhoto(id, path)
 
     suspend fun setTechniquePhoto(id: Long, path: String?) = exerciseDao.setTechniquePhoto(id, path)

@@ -85,6 +85,7 @@ import ru.gigagym.app.data.reminder.ExactAlarms
 import ru.gigagym.app.data.media.previewPhoto
 import ru.gigagym.app.domain.WarmupCalculator
 import ru.gigagym.app.domain.format
+import ru.gigagym.app.domain.roundTo
 import ru.gigagym.app.domain.PainZone
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.BigButton
@@ -98,6 +99,7 @@ import ru.gigagym.app.ui.util.EditSetLogDialog
 import ru.gigagym.app.ui.util.FinishWorkoutDialog
 import ru.gigagym.app.ui.util.NumberInputDialog
 import ru.gigagym.app.ui.util.ConfirmDialog
+import ru.gigagym.app.ui.util.WeightStepDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
@@ -338,6 +340,9 @@ fun WorkoutScreen(
                             onDeleteSet = viewModel::deleteSet,
                             onEditSet = { editingSet = it },
                             onEditNote = { editingNote = it },
+                            onChangeWeightStep = { stepKg ->
+                                viewModel.setExerciseWeightStep(item.exercise.id, stepKg)
+                            },
                             availablePlates = sortedPlates,
                             onReplace = { pickerForReplace = item.sessionExerciseId },
                             onOpenDetail = { onOpenExercise(item.exercise.id) },
@@ -694,6 +699,7 @@ private fun WorkoutExerciseCard(
     onDeleteSet: (Long) -> Unit,
     onEditSet: (WorkSetUi) -> Unit,
     onEditNote: (WorkoutItemUi) -> Unit,
+    onChangeWeightStep: (Double) -> Unit,
     availablePlates: List<Double>,
     onReplace: () -> Unit,
     onOpenDetail: () -> Unit,
@@ -729,6 +735,7 @@ private fun WorkoutExerciseCard(
     var showPainChips by rememberSaveable(item.sessionExerciseId) { mutableStateOf(false) }
     val painExpanded = showPainChips || painToday.isNotEmpty() || painWarning != null
     var editWeight by remember { mutableStateOf(false) }
+    var editStep by remember { mutableStateOf(false) }
     var editReps by remember { mutableStateOf(false) }
     var showPlates by remember { mutableStateOf(false) }
     var showWarmup by remember { mutableStateOf(false) }
@@ -976,8 +983,8 @@ private fun WorkoutExerciseCard(
                         label = "Вес",
                         value = weight.format(),
                         unit = "кг",
-                        onMinus = { weight = (weight - step).coerceAtLeast(0.0) },
-                        onPlus = { weight += step },
+                        onMinus = { weight = ((weight - step).coerceAtLeast(0.0)).roundTo(3) },
+                        onPlus = { weight = (weight + step).roundTo(3) },
                         onClick = { editWeight = true },
                         modifier = Modifier.weight(1f),
                     )
@@ -1014,12 +1021,20 @@ private fun WorkoutExerciseCard(
                     onApplySeconds = { measured -> reps = measured },
                 )
             }
-            if (showWeight && item.exercise.equipment == Equipment.BARBELL) {
-                TextButton(
-                    onClick = { showPlates = true },
-                    modifier = Modifier.align(Alignment.End),
+            if (showWeight) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("Калькулятор блинов", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { editStep = true }) {
+                        Text("Шаг: ${step.format()} кг", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (item.exercise.equipment == Equipment.BARBELL) {
+                        TextButton(onClick = { showPlates = true }) {
+                            Text("Калькулятор блинов", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             } else {
                 Spacer(Modifier.height(8.dp))
@@ -1162,6 +1177,17 @@ private fun WorkoutExerciseCard(
             onConfirm = {
                 weight = it
                 editWeight = false
+            },
+        )
+    }
+    if (editStep) {
+        WeightStepDialog(
+            initialKg = step,
+            exerciseName = item.exercise.name,
+            onDismiss = { editStep = false },
+            onConfirm = { newStep ->
+                editStep = false
+                onChangeWeightStep(newStep)
             },
         )
     }

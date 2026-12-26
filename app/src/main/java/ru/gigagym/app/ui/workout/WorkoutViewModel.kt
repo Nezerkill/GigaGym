@@ -455,6 +455,11 @@ class WorkoutViewModel(
         viewModelScope.launch { repository.updateSessionExerciseNote(item.sessionExerciseId, note) }
     }
 
+    /** Меняет индивидуальный шаг веса для конкретного упражнения (сохраняется в БД). */
+    fun setExerciseWeightStep(exerciseId: Long, stepKg: Double) {
+        viewModelScope.launch { repository.updateExerciseWeightStep(exerciseId, stepKg) }
+    }
+
     fun editSet(
         setId: Long,
         weightKg: Double,

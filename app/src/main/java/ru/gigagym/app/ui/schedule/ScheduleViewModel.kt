@@ -157,6 +157,7 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
         restSeconds: Int? = item.restSeconds,
         note: String = item.note,
         startWeightKg: Double? = item.startWeightKg,
+        weightStepKg: Double? = null,
     ) {
         viewModelScope.launch {
             val min = repMin.coerceAtLeast(1)
@@ -171,6 +172,9 @@ class ScheduleViewModel(private val repository: GymRepository) : ViewModel() {
                     startWeightKg = startWeightKg?.coerceAtLeast(0.0),
                 ),
             )
+            if (weightStepKg != null) {
+                repository.updateExerciseWeightStep(item.exerciseId, weightStepKg)
+            }
         }
     }
 

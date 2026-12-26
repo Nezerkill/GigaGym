@@ -59,6 +59,9 @@ interface ExerciseDao {
     @Query("UPDATE exercises SET isArchived = :archived WHERE id = :id")
     suspend fun setArchived(id: Long, archived: Boolean)
 
+    @Query("UPDATE exercises SET weightStepKg = :weightStepKg WHERE id = :id")
+    suspend fun setWeightStep(id: Long, weightStepKg: Double)
+
     @Query("DELETE FROM exercises")
     suspend fun clear()
 

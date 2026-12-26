@@ -192,7 +192,12 @@ fun ScheduleScreen(
                                 onMoveUp = { viewModel.moveItem(template.template.id, index, index - 1) },
                                 onMoveDown = { viewModel.moveItem(template.template.id, index, index + 1) },
                                 onEdit = {
-                                    paramEdit = ParamEdit(ui.item, ui.exercise.name)
+                                    paramEdit = ParamEdit(
+                                        item = ui.item,
+                                        exerciseName = ui.exercise.name,
+                                        weightStepKg = ui.exercise.weightStepKg,
+                                        showWeightStep = !(ui.exercise.isTimed && ui.exercise.equipment == Equipment.BODYWEIGHT),
+                                    )
                                 },
                                 onReplace = {
                                     picker = PickerState.Replace(ui.item.id, ui.item.note)
@@ -279,9 +284,11 @@ fun ScheduleScreen(
         TemplateItemEditDialog(
             item = edit.item,
             exerciseName = edit.exerciseName,
+            initialWeightStepKg = edit.weightStepKg,
+            showWeightStep = edit.showWeightStep,
             onDismiss = { paramEdit = null },
-            onConfirm = { sets, repMin, repMax, rest, note, startWeight ->
-                viewModel.updateItem(edit.item, sets, repMin, repMax, rest, note, startWeight)
+            onConfirm = { sets, repMin, repMax, rest, note, startWeight, weightStep ->
+                viewModel.updateItem(edit.item, sets, repMin, repMax, rest, note, startWeight, weightStep)
                 paramEdit = null
             },
         )
@@ -566,8 +573,13 @@ private fun TemplateItemRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val repUnit = if (ui.exercise.isTimed) "с" else "повт."
+                val stepSuffix = if (!(ui.exercise.isTimed && ui.exercise.equipment == Equipment.BODYWEIGHT)) {
+                    " · шаг ${ui.exercise.weightStepKg.format()} кг"
+                } else {
+                    ""
+                }
                 Text(
-                    text = "${ui.item.sets.plural(Plurals.sets)} · ${ui.item.repMin}–${ui.item.repMax} $repUnit",
+                    text = "${ui.item.sets.plural(Plurals.sets)} · ${ui.item.repMin}–${ui.item.repMax} $repUnit$stepSuffix",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -702,6 +714,8 @@ private fun MoveDayDialog(
 private data class ParamEdit(
     val item: TemplateExerciseEntity,
     val exerciseName: String,
+    val weightStepKg: Double,
+    val showWeightStep: Boolean,
 )
 
 private data class MoveConflict(
@@ -726,22 +740,36 @@ private fun exerciseCountText(count: Int): String =
 private fun TemplateItemEditDialog(
     item: TemplateExerciseEntity,
     exerciseName: String,
+    initialWeightStepKg: Double,
+    showWeightStep: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (sets: Int, repMin: Int, repMax: Int, rest: Int?, note: String, startWeight: Double?) -> Unit,
+    onConfirm: (
+        sets: Int,
+        repMin: Int,
+        repMax: Int,
+        rest: Int?,
+        note: String,
+        startWeight: Double?,
+        weightStepKg: Double?,
+    ) -> Unit,
 ) {
     var sets by remember(item.id) { mutableStateOf(item.sets.toString()) }
     var repMin by remember(item.id) { mutableStateOf(item.repMin.toString()) }
     var repMax by remember(item.id) { mutableStateOf(item.repMax.toString()) }
     var rest by remember(item.id) { mutableStateOf(item.restSeconds?.toString().orEmpty()) }
     var startWeight by remember(item.id) { mutableStateOf(item.startWeightKg?.format().orEmpty()) }
+    var weightStep by remember(item.id) { mutableStateOf(initialWeightStepKg.format()) }
     var note by remember(item.id) { mutableStateOf(item.note) }
 
     val setsValue = sets.toIntOrNull()
     val repMinValue = repMin.toIntOrNull()
     val repMaxValue = repMax.toIntOrNull()
+    val weightStepValue = weightStep.replace(',', '.').toDoubleOrNull()
+    val stepValid = !showWeightStep || (weightStepValue != null && weightStepValue.isFinite() && weightStepValue in 0.25..50.0)
     val valid = setsValue != null && setsValue > 0 &&
         repMinValue != null && repMinValue > 0 &&
-        repMaxValue != null && repMaxValue >= repMinValue
+        repMaxValue != null && repMaxValue >= repMinValue &&
+        stepValid
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -785,16 +813,31 @@ private fun TemplateItemEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = startWeight,
-                    onValueChange = {
-                        startWeight = it.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6)
-                    },
-                    label = { Text("Стартовый вес, кг") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = startWeight,
+                        onValueChange = {
+                            startWeight = it.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6)
+                        },
+                        label = { Text("Старт, кг") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (showWeightStep) {
+                        OutlinedTextField(
+                            value = weightStep,
+                            onValueChange = {
+                                weightStep = it.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6)
+                            },
+                            label = { Text("Шаг, кг") },
+                            isError = weightStep.isNotEmpty() && !stepValid,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = note,
@@ -816,6 +859,7 @@ private fun TemplateItemEditDialog(
                         rest.toIntOrNull(),
                         note,
                         startWeight.replace(',', '.').toDoubleOrNull(),
+                        if (showWeightStep) weightStepValue else null,
                     )
                 },
                 enabled = valid,

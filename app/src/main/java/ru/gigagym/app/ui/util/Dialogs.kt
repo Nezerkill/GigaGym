@@ -37,6 +37,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.domain.format
@@ -276,6 +277,91 @@ fun NumberInputDialog(
             TextButton(
                 onClick = { parsed?.let(onConfirm) },
                 enabled = parsed != null,
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+private val WEIGHT_STEP_PRESETS = listOf(0.5, 1.0, 1.25, 2.0, 2.5, 5.0, 7.5, 10.0)
+
+/** Диалог выбора шага веса для конкретного упражнения: пресеты + произвольный ввод (0,25–50 кг). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WeightStepDialog(
+    initialKg: Double,
+    exerciseName: String? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit,
+) {
+    val initialText = remember(initialKg) { initialKg.format() }
+    var field by remember(initialText) {
+        mutableStateOf(TextFieldValue(initialText, TextRange(0, initialText.length)))
+    }
+    val parsed = field.text.replace(',', '.').toDoubleOrNull()
+    val valid = parsed != null && parsed.isFinite() && parsed in 0.25..50.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (exerciseName.isNullOrBlank()) "Шаг веса" else "Шаг веса · $exerciseName",
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "На сколько кг менять вес кнопками ± и в подсказке прогрессии для этого упражнения.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    WEIGHT_STEP_PRESETS.forEach { preset ->
+                        val selected = parsed != null && kotlin.math.abs(parsed - preset) < 0.001
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                val formatted = preset.format()
+                                field = TextFieldValue(formatted, TextRange(formatted.length))
+                            },
+                            label = { Text("${preset.format()} кг") },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = field,
+                    onValueChange = { value ->
+                        val filtered = value.text.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
+                        field = if (filtered == value.text) {
+                            value
+                        } else {
+                            TextFieldValue(filtered, TextRange(filtered.length))
+                        }
+                    },
+                    label = { Text("Свой шаг, кг") },
+                    supportingText = {
+                        if (field.text.isNotEmpty() && !valid) {
+                            Text("От 0,25 до 50 кг")
+                        }
+                    },
+                    isError = field.text.isNotEmpty() && !valid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { parsed?.takeIf { valid }?.let(onConfirm) },
+                enabled = valid,
             ) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
