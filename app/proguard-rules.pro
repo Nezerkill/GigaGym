@@ -46,3 +46,8 @@
 -keep class ru.gigagym.app.data.reminder.**Receiver { *; }
 -keep class ru.gigagym.app.ui.health.PermissionsRationaleActivity { *; }
 -keep class ru.gigagym.app.data.backup.AutoBackupWorker { *; }
+
+# JS-мост 3D-просмотрщика техники в WebView.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

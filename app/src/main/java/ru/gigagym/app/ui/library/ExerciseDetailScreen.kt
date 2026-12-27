@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ import ru.gigagym.app.data.media.machinePhoto
 import ru.gigagym.app.data.media.techniquePhoto
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.seed.ExerciseAliases
+import ru.gigagym.app.domain.Technique3dCatalog
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.EmptyState
@@ -89,6 +91,7 @@ fun ExerciseDetailScreen(
     var currentPhotoTarget by rememberSaveable { mutableStateOf<PhotoTarget?>(null) }
     var confirmArchive by remember { mutableStateOf(false) }
     var editWeightStep by remember { mutableStateOf(false) }
+    var fullscreen3d by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = currentPhotoTarget
@@ -165,6 +168,9 @@ fun ExerciseDetailScreen(
         val usesMachine = exercise.equipment == Equipment.MACHINE || exercise.equipment == Equipment.CABLE
         val startTitle = if (usesMachine) "Тренажёр" else "Исходное"
         val finishTitle = if (usesMachine) "Техника" else "Рабочее"
+        val spec3d = remember(exercise.name) { Technique3dCatalog.specFor(exercise.name) }
+        var show3dTab by rememberSaveable(exercise.id) { mutableStateOf(spec3d != null) }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -172,30 +178,65 @@ fun ExerciseDetailScreen(
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PhotoTile(
-                        title = startTitle,
-                        path = exercise.machinePhoto(),
-                        equipment = exercise.equipment,
-                        target = PhotoTarget.MACHINE,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            currentPhotoTarget = PhotoTarget.MACHINE
-                            photoDialogFor = PhotoTarget.MACHINE
-                        },
-                    )
-                    PhotoTile(
-                        title = finishTitle,
-                        path = exercise.techniquePhoto(),
-                        equipment = exercise.equipment,
-                        target = PhotoTarget.TECHNIQUE,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            currentPhotoTarget = PhotoTarget.TECHNIQUE
-                            photoDialogFor = PhotoTarget.TECHNIQUE
-                        },
-                    )
+            if (spec3d != null) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = show3dTab,
+                            onClick = { show3dTab = true },
+                            label = { Text("3D-техника") },
+                        )
+                        FilterChip(
+                            selected = !show3dTab,
+                            onClick = { show3dTab = false },
+                            label = { Text("Фото") },
+                        )
+                    }
+                }
+            }
+
+            if (spec3d != null && show3dTab) {
+                item {
+                    AppCard {
+                        if (fullscreen3d) {
+                            Box(Modifier.fillMaxWidth().height(296.dp))
+                        } else {
+                            Technique3dPlayer(
+                                spec = spec3d,
+                                exerciseName = exercise.name,
+                                isFullscreen = false,
+                                onToggleFullscreen = { fullscreen3d = true },
+                                onFallbackToPhotos = { show3dTab = false },
+                            )
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PhotoTile(
+                            title = startTitle,
+                            path = exercise.machinePhoto(),
+                            equipment = exercise.equipment,
+                            target = PhotoTarget.MACHINE,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                currentPhotoTarget = PhotoTarget.MACHINE
+                                photoDialogFor = PhotoTarget.MACHINE
+                            },
+                        )
+                        PhotoTile(
+                            title = finishTitle,
+                            path = exercise.techniquePhoto(),
+                            equipment = exercise.equipment,
+                            target = PhotoTarget.TECHNIQUE,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                currentPhotoTarget = PhotoTarget.TECHNIQUE
+                                photoDialogFor = PhotoTarget.TECHNIQUE
+                            },
+                        )
+                    }
                 }
             }
 
@@ -420,6 +461,15 @@ fun ExerciseDetailScreen(
                 editWeightStep = false
                 viewModel.setWeightStep(newStep)
             },
+        )
+    }
+
+    val currentSpec3d = currentExercise?.let { Technique3dCatalog.specFor(it.name) }
+    if (fullscreen3d && currentExercise != null && currentSpec3d != null) {
+        Technique3dFullscreenDialog(
+            spec = currentSpec3d,
+            exerciseName = currentExercise.name,
+            onDismiss = { fullscreen3d = false },
         )
     }
 }
