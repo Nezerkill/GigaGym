@@ -32,7 +32,9 @@ data class GoalListItemUi(
     val goal: GoalEntity,
     val percent: Int,
     val criteriaCount: Int,
-    val nearestDeadlineEpochDay: Long?,
+    val completedCriteriaCount: Int = 0,
+    val hasOnlyPreStartData: Boolean = false,
+    val nearestDeadlineEpochDay: Long? = null,
 )
 
 data class GoalsUiState(
@@ -45,9 +47,11 @@ data class GoalsUiState(
 data class GoalCriterionUi(
     val criterion: GoalCriterionEntity,
     val title: String,
+    val metricSubtitle: String = "",
     val progress: CriterionProgress,
     val observations: List<ru.gigagym.app.domain.goals.GoalObservation>,
     val tests: List<GoalTestEntity>,
+    val baselinePoint: ru.gigagym.app.domain.goals.GoalProgressPoint? = null,
 )
 
 data class GoalDetailUiState(
@@ -55,6 +59,8 @@ data class GoalDetailUiState(
     val missingGoal: Boolean = false,
     val goal: GoalEntity? = null,
     val progress: Int = 0,
+    val completedCriteriaCount: Int = 0,
+    val earliestPreStartEpochDay: Long? = null,
     val criteria: List<GoalCriterionUi> = emptyList(),
 )
 
@@ -88,22 +94,24 @@ class GoalsViewModel(
         val tests = values[6] as List<GoalTestEntity>
         val today = LocalDate.now().toEpochDay()
         goals.map { relation ->
-            val criterionProgress = relation.criteria.mapNotNull { criterion ->
+            val criterionResults = relation.criteria.mapNotNull { criterion ->
                 val spec = criterion.toProgressSpec(relation.goal.startEpochDay.toInt()) ?: return@mapNotNull null
-                GoalProgressCalculator.calculate(
-                    spec,
-                    GoalObservationMapper.toObservations(
-                        criterion = criterion,
-                        startEpochDay = relation.goal.startEpochDay,
-                        sessions = sessions,
-                        exercises = exercises,
-                        bodyWeights = bodyWeights,
-                        cardio = cardio,
-                        measurements = measurements,
-                        tests = tests.filter { it.criterionId == criterion.id },
-                    ),
-                ).percent
+                val observations = GoalObservationMapper.toObservations(
+                    criterion = criterion,
+                    startEpochDay = relation.goal.startEpochDay,
+                    sessions = sessions,
+                    exercises = exercises,
+                    bodyWeights = bodyWeights,
+                    cardio = cardio,
+                    measurements = measurements,
+                    tests = tests.filter { it.criterionId == criterion.id },
+                )
+                val progress = GoalProgressCalculator.calculate(spec, observations)
+                val preStartOnly = progress.currentLabel == "—" &&
+                    progress.points.any { it.epochDay < relation.goal.startEpochDay }
+                progress.percent to preStartOnly
             }
+            val criterionProgress = criterionResults.map { it.first }
             val percent = GoalProgressCalculator.aggregate(
                 criterionProgress,
                 runCatching { GoalAggregation.valueOf(relation.goal.progressAggregation) }
@@ -125,6 +133,8 @@ class GoalsViewModel(
                 goal = relation.goal,
                 percent = percent,
                 criteriaCount = relation.criteria.size,
+                completedCriteriaCount = criterionProgress.count { it == 100 },
+                hasOnlyPreStartData = percent == 0 && criterionResults.any { it.second },
                 nearestDeadlineEpochDay = GoalFormLogic.nearestDeadline(listOf(relation.goal), today),
             )
         }
@@ -207,12 +217,21 @@ class GoalDetailViewModel(
                 val criterionTests = tests.filter { it.criterionId == criterion.id }.sortedWith(
                     compareBy<GoalTestEntity> { it.epochDay }.thenBy { it.id },
                 )
+                val progress = GoalProgressCalculator.calculate(spec, observations)
+                val baselinePoint = if (progress.currentLabel == "—") {
+                    progress.points.firstOrNull { it.epochDay < value.goal.startEpochDay }
+                } else {
+                    null
+                }
+                val (name, subtitle) = criterionTitleParts(criterion, exercises)
                 GoalCriterionUi(
                     criterion = criterion,
-                    title = criterionTitle(criterion, exercises),
-                    progress = GoalProgressCalculator.calculate(spec, observations),
+                    title = name,
+                    metricSubtitle = subtitle,
+                    progress = progress,
                     observations = observations,
                     tests = criterionTests,
+                    baselinePoint = baselinePoint,
                 )
             }
             val goalProgress = GoalProgressCalculator.aggregate(
@@ -232,7 +251,15 @@ class GoalDetailViewModel(
                     }
                 }
             }
-            GoalDetailUiState(loading = false, goal = value.goal, progress = goalProgress, criteria = criteria)
+            val earliestPreStart = criteria.mapNotNull { it.baselinePoint?.epochDay?.toLong() }.minOrNull()
+            GoalDetailUiState(
+                loading = false,
+                goal = value.goal,
+                progress = goalProgress,
+                completedCriteriaCount = criteria.count { it.progress.percent == 100 },
+                earliestPreStartEpochDay = earliestPreStart,
+                criteria = criteria,
+            )
         } ?: GoalDetailUiState(loading = false, missingGoal = true)
     }
         .flowOn(Dispatchers.Default)
@@ -271,6 +298,17 @@ class GoalDetailViewModel(
         viewModelScope.launch {
             repository.transitionGoalStatus(goalId, "ACTIVE", LocalDate.now().toEpochDay())
             repository.goalWithCriteriaOnce(goalId)?.goal?.let(goalReminders::schedule)
+        }
+    }
+
+    fun includePreStartHistory() {
+        val targetStart = state.value.earliestPreStartEpochDay ?: return
+        viewModelScope.launch {
+            val current = repository.goalWithCriteriaOnce(goalId)?.goal ?: return@launch
+            if (targetStart >= current.startEpochDay) return@launch
+            val updated = current.copy(startEpochDay = targetStart)
+            repository.saveGoal(updated)
+            goalReminders.schedule(updated)
         }
     }
 
@@ -421,30 +459,32 @@ private fun GoalCriterionEntity.toDraft(exercise: ExerciseEntity?) = GoalCriteri
     targetSets = targetSets?.toString().orEmpty(),
 )
 
-private fun criterionTitle(criterion: GoalCriterionEntity, exercises: List<ExerciseEntity>): String = when (criterion.type) {
-    "EXERCISE" -> buildString {
-        append(exercises.firstOrNull { it.id == criterion.exerciseId }?.name ?: "Упражнение")
-        append(" · ")
-        append(
-            when (criterion.metricKey) {
-                "REPS" -> "повторы"
-                "SECONDS" -> "время"
-                "METERS" -> "расстояние"
-                else -> "результат"
-            },
-        )
+private fun criterionTitleParts(criterion: GoalCriterionEntity, exercises: List<ExerciseEntity>): Pair<String, String> =
+    when (criterion.type) {
+        "EXERCISE" -> {
+            val name = exercises.firstOrNull { it.id == criterion.exerciseId }?.name ?: "Упражнение"
+            val metric = when (criterion.metricKey) {
+                "REPS" -> "Повторы"
+                "SECONDS" -> "Время"
+                "METERS" -> "Расстояние"
+                else -> "Результат"
+            }
+            name to metric
+        }
+        "EXERCISE_E1RM" -> {
+            val name = exercises.firstOrNull { it.id == criterion.exerciseId }?.name ?: "Упражнение"
+            name to "Расчётный максимум (E1RM)"
+        }
+        "BODY_WEIGHT" -> "Вес тела" to "Вес"
+        "BODY_MEASUREMENT" -> ru.gigagym.app.data.model.BodyMeasurementType.labelOf(criterion.metricKey) to "Обхват тела"
+        "CARDIO" -> when (criterion.metricKey) {
+            "distance" -> "Кардио" to "Дистанция"
+            "duration" -> "Кардио" to "Длительность"
+            else -> "Кардио" to "Темп"
+        }
+        "MANUAL_TEST" -> "Ручной тест" to "Замер вручную"
+        else -> "Критерий" to ""
     }
-    "EXERCISE_E1RM" -> "${exercises.firstOrNull { it.id == criterion.exerciseId }?.name ?: "Упражнение"} · E1RM"
-    "BODY_WEIGHT" -> "Вес тела"
-    "BODY_MEASUREMENT" -> "Обхват: ${ru.gigagym.app.data.model.BodyMeasurementType.labelOf(criterion.metricKey).lowercase()}"
-    "CARDIO" -> when (criterion.metricKey) {
-        "distance" -> "Кардио · дистанция"
-        "duration" -> "Кардио · длительность"
-        else -> "Кардио · темп"
-    }
-    "MANUAL_TEST" -> "Ручной тест"
-    else -> "Критерий"
-}
 
 private fun Double.toEditorNumber(): String =
     if (this % 1.0 == 0.0) toLong().toString() else toString()

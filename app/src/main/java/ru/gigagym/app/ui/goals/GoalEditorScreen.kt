@@ -109,6 +109,11 @@ fun GoalEditorScreen(
                                 }
                             },
                         )
+                        Text(
+                            text = "В прогресс цели засчитываются завершённые тренировки и записи начиная с этой даты.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         val deadline = draft.deadlineEpochDay
                         if (deadline == null) {
                             OutlinedButton(
