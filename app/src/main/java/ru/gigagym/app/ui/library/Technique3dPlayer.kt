@@ -2,11 +2,14 @@ package ru.gigagym.app.ui.library
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -96,6 +99,15 @@ private val SPEED_OPTIONS = listOf(0.5f, 1.0f, 1.5f)
  * 3D-манекена пальцем и щипковый зум работали плавно в любом направлении.
  */
 private class OrbitWebView(context: Context) : WebView(context) {
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        if (w > 0 && h > 0 && (w != ow || h != oh)) {
+            post {
+                evaluateJavascript("window.Giga3D && window.Giga3D.resize && window.Giga3D.resize();", null)
+            }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -287,17 +299,32 @@ fun Technique3dPlayer(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         OrbitWebView(ctx).apply {
-                            setBackgroundColor(AndroidColor.TRANSPARENT)
-                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                            // Явные MATCH_PARENT обязательны внутри Compose AndroidView, иначе WebView
+                            // с html/body height:100% схлопывается в 0px по высоте (WRAP_CONTENT).
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            // Непрозрачный фон и дефолтный LAYER_TYPE_NONE: принудительный LAYER_TYPE_HARDWARE
+                            // + TRANSPARENT ломает композитинг WebGL-поверхности Chromium внутри Compose.
+                            setBackgroundColor(stageBg.toArgb())
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+                            overScrollMode = View.OVER_SCROLL_NEVER
                             @SuppressLint("SetJavaScriptEnabled")
                             settings.javaScriptEnabled = true
                             settings.allowFileAccess = true
                             settings.allowContentAccess = false
-                            settings.domStorageEnabled = false
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = false
+                            settings.loadWithOverviewMode = false
                             settings.cacheMode = WebSettings.LOAD_NO_CACHE
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.mediaPlaybackRequiresUserGesture = false
 
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean = true
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
@@ -336,8 +363,12 @@ fun Technique3dPlayer(
                                 "AndroidBridge",
                             )
                             webViewRef = this
+                            onResume()
                             loadUrl(VIEWER_URL)
                         }
+                    },
+                    update = { wv ->
+                        wv.setBackgroundColor(stageBg.toArgb())
                     },
                 )
 

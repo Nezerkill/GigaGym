@@ -276,10 +276,22 @@
       preserveDrawingBuffer: captureMode,
       powerPreference: "high-performance"
     });
-  } catch (e) {
-    reportError("WebGL unavailable: " + e.message);
-    return;
+  } catch (e1) {
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas: canvas,
+        antialias: false,
+        alpha: false,
+        preserveDrawingBuffer: captureMode
+      });
+    } catch (e2) {
+      reportError("WebGL unavailable: " + (e2 && e2.message ? e2.message : e1.message));
+      return;
+    }
   }
+  canvas.addEventListener("webglcontextlost", function (ev) {
+    ev.preventDefault();
+  }, false);
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -1811,19 +1823,37 @@
   }
 
   // ------------------------------------------------------------------ Resize & Main Loop
-  function handleResize() {
-    var w = Math.max(1, captureMode ? (canvas.clientWidth || 420) : window.innerWidth);
-    var h = Math.max(1, captureMode ? (canvas.clientHeight || 320) : window.innerHeight);
+  var lastViewportW = 0;
+  var lastViewportH = 0;
+  function handleResize(force) {
+    var w = Math.round(captureMode
+      ? (canvas.clientWidth || 420)
+      : (canvas.clientWidth || window.innerWidth || document.documentElement.clientWidth || 0));
+    var h = Math.round(captureMode
+      ? (canvas.clientHeight || 320)
+      : (canvas.clientHeight || window.innerHeight || document.documentElement.clientHeight || 0));
+    if (w < 2 || h < 2) return;
+    if (!force && w === lastViewportW && h === lastViewportH) return;
+    lastViewportW = w;
+    lastViewportH = h;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (currentExercise) renderer.render(scene, camera);
   }
-  window.addEventListener("resize", handleResize);
-  handleResize();
+  window.addEventListener("resize", function () { handleResize(true); });
+  if (typeof ResizeObserver !== "undefined") {
+    try {
+      new ResizeObserver(function () { handleResize(false); }).observe(canvas);
+    } catch (_) {}
+  }
+  handleResize(true);
 
   var lastTime = performance.now();
   function animate(now) {
     requestAnimationFrame(animate);
+    handleResize(false);
     var dt = Math.min(0.05, Math.max(0.0, (now - lastTime) / 1000));
     lastTime = now;
 
@@ -1840,6 +1870,7 @@
   // ------------------------------------------------------------------ Public Bridge API
   window.Giga3D = {
     loadExercise: loadExercise,
+    resize: function () { handleResize(true); },
     setPlaying: function (flag) {
       playing = !!flag;
       applyCurrentFrame(true);

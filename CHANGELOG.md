@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.14.1] - 2026-12-27
+
+### Исправлено
+- **Отображение 3D-сцены на Android-устройствах:**
+  - В `Technique3dPlayer` (`OrbitWebView`) добавлены явные `ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)`, чтобы `WebView` не схлопывался в `0px` внутри Compose `AndroidView`.
+  - Убран `LAYER_TYPE_HARDWARE` и прозрачный фон в пользу непрозрачного фона сцены и дефолтного аппаратного ускорения окна (устраняет пустой тёмный экран WebGL при композитинге Chromium внутри Compose), добавлены `WebChromeClient`, `onResume()` и `onSizeChanged -> Giga3D.resize()`.
+  - В `viewer.html` и `engine.js` закреплены размеры `#stage` (`position: fixed; inset: 0`), добавлены `ResizeObserver`, автоподстройка буфера WebGL в цикле `animate()` и фоллбэк создания `WebGLRenderer` без `antialias`.
+
+### Проверки
+- `testDebugUnitTest lintDebug assembleDebug assembleRelease` — BUILD SUCCESSFUL: 402 теста в 62 сьютах (0 падений), lint — 0 ошибок, 3D-аудит коллизий `0/50`, release APK подписан и проверен через `apksigner verify`, `versionCode 30`, `versionName 1.14.1`.
+
 ## [1.14.0] - 2026-12-27
 
 ### Добавлено
