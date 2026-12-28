@@ -275,12 +275,14 @@ interface SessionDao {
           AND l.isCompleted = 1
           AND s.finishedAt IS NOT NULL
           AND s.id != :excludeSessionId
+          AND s.startedAt < :beforeStartedAt
         ORDER BY l.loggedAt ASC
         """,
     )
     suspend fun historicalWorkingSetsForExercises(
         exerciseIds: List<Long>,
         excludeSessionId: Long,
+        beforeStartedAt: Long = Long.MAX_VALUE,
     ): List<SetLogEntity>
 
     @Upsert

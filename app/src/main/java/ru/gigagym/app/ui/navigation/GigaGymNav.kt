@@ -81,7 +81,7 @@ object Routes {
     const val NUTRITION = "nutrition"
     const val SETTINGS = "settings"
     const val WORKOUT = "workout"
-    const val SUMMARY = "summary/{sessionId}"
+    const val SUMMARY = "summary/{sessionId}?fromHistory={fromHistory}"
     const val SCHEDULE = "schedule"
     const val LIBRARY = "library"
     const val EXERCISE = "exercise/{exerciseId}"
@@ -91,7 +91,8 @@ object Routes {
     const val GOAL = "goal/{goalId}"
 
     fun history(exerciseId: Long = -1L): String = "history?exerciseId=$exerciseId"
-    fun summary(sessionId: Long): String = "summary/$sessionId"
+    fun summary(sessionId: Long, fromHistory: Boolean = false): String =
+        "summary/$sessionId?fromHistory=$fromHistory"
     fun exercise(exerciseId: Long): String = "exercise/$exerciseId"
     fun exerciseEdit(exerciseId: Long): String = "exerciseEdit/$exerciseId"
     fun goalEdit(goalId: Long): String = "goalEdit/$goalId"
@@ -351,18 +352,29 @@ fun GigaGymNav(
 
             composable(
                 route = Routes.SUMMARY,
-                arguments = listOf(navArgument("sessionId") { type = NavType.LongType }),
+                arguments = listOf(
+                    navArgument("sessionId") { type = NavType.LongType },
+                    navArgument("fromHistory") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
             ) { entry ->
                 val sessionId = entry.arguments?.getLong("sessionId") ?: 0L
+                val fromHistory = entry.arguments?.getBoolean("fromHistory") ?: false
                 val viewModel: WorkoutSummaryViewModel = viewModel(
+                    key = "summary-$sessionId",
                     factory = appViewModelFactory {
                         WorkoutSummaryViewModel(container.repository, sessionId)
                     },
                 )
                 WorkoutSummaryScreen(
                     viewModel = viewModel,
+                    fromHistory = fromHistory,
                     onDone = {
-                        if (!navController.popBackStack(Routes.TODAY, inclusive = false)) {
+                        if (fromHistory) {
+                            backOrHome()
+                        } else if (!navController.popBackStack(Routes.TODAY, inclusive = false)) {
                             navController.navigate(Routes.TODAY) { launchSingleTop = true }
                         }
                     },
@@ -393,6 +405,9 @@ fun GigaGymNav(
                     onBack = if (focusId >= 0) ({ backOrHome() }) else null,
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
                     onOpenWorkout = { navController.navigate(Routes.WORKOUT) { launchSingleTop = true } },
+                    onOpenSummary = { sessionId ->
+                        navController.navigate(Routes.summary(sessionId, fromHistory = true))
+                    },
                 )
             }
 

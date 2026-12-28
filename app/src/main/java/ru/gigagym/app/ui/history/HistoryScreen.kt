@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +80,7 @@ fun HistoryScreen(
     onBack: (() -> Unit)?,
     onOpenExercise: (Long) -> Unit,
     onOpenWorkout: () -> Unit = {},
+    onOpenSummary: (Long) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<SessionUi?>(null) }
@@ -210,6 +212,7 @@ fun HistoryScreen(
                                 onOpenExercise = onOpenExercise,
                                 onEditSet = { editingSet = it },
                                 onEditMeta = { editingMeta = session },
+                                onOpenSummary = { onOpenSummary(session.id) },
                                 onRepeat = { handleRepeat(session.id) },
                                 onDelete = { pendingDelete = session },
                             )
@@ -252,6 +255,7 @@ fun HistoryScreen(
                             onOpenExercise = onOpenExercise,
                             onEditSet = { editingSet = it },
                             onEditMeta = { editingMeta = session },
+                            onOpenSummary = { onOpenSummary(session.id) },
                             onRepeat = { handleRepeat(session.id) },
                             onDelete = { pendingDelete = session },
                         )
@@ -532,6 +536,7 @@ private fun SessionCard(
     onOpenExercise: (Long) -> Unit,
     onEditSet: (SetLineUi) -> Unit,
     onEditMeta: () -> Unit,
+    onOpenSummary: () -> Unit = {},
     onRepeat: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -597,57 +602,90 @@ private fun SessionCard(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp)
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = if (expanded) "Свернуть" else "Подробнее",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (expanded) {
+        if (expanded) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    text = "Заметка",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onEditMeta)
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
-                )
-                Text(
-                    text = "Повторить",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Свернуть",
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onRepeat)
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    modifier = Modifier.padding(end = 4.dp),
                 )
-                Text(
-                    text = "Удалить",
-                    style = MaterialTheme.typography.labelMedium,
+                SessionActionChip(
+                    label = "Итог",
+                    color = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenSummary,
+                )
+                SessionActionChip(
+                    label = "Заметка",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onEditMeta,
+                )
+                SessionActionChip(
+                    label = "Повторить",
+                    color = MaterialTheme.colorScheme.primary,
+                    onClick = onRepeat,
+                )
+                SessionActionChip(
+                    label = "Удалить",
                     color = MaterialTheme.colorScheme.error,
+                    onClick = onDelete,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Подробнее",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onDelete)
-                        .padding(vertical = 10.dp, horizontal = 6.dp),
+                )
+                SessionActionChip(
+                    label = "Итог",
+                    color = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenSummary,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SessionActionChip(
+    label: String,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

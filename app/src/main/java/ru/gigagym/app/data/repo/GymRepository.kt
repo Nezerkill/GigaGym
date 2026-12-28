@@ -1084,29 +1084,45 @@ class GymRepository(
 
     suspend fun sessionById(id: Long): SessionWithData? = sessionDao.withData(id)
 
-    /** Предыдущая завершённая тренировка того же шаблона (или названия) до указанной сессии. */
+    /**
+     * Предыдущая завершённая тренировка того же шаблона. Для свободной тренировки
+     * (без шаблона) ищет прошлую с тем же названием; если название шаблонное
+     * «Тренировка», требует пересечение хотя бы по одному упражнению.
+     */
     suspend fun previousSimilarSession(session: SessionEntity): SessionWithData? {
-        val byTemplate = session.templateId?.let { templateId ->
-            sessionDao.previousFinishedByTemplate(
+        val templateId = session.templateId
+        if (templateId != null) {
+            return sessionDao.previousFinishedByTemplate(
                 templateId = templateId,
                 excludeSessionId = session.id,
                 beforeStartedAt = session.startedAt,
             )
         }
-        return byTemplate ?: sessionDao.previousFinishedByTitle(
-            title = session.title,
+        val title = session.title.trim()
+        if (title.isBlank()) return null
+        val candidate = sessionDao.previousFinishedByTitle(
+            title = title,
             excludeSessionId = session.id,
             beforeStartedAt = session.startedAt,
-        )
+        ) ?: return null
+        if (!title.equals("Тренировка", ignoreCase = true)) return candidate
+        val currentExerciseIds = sessionDao.withData(session.id)
+            ?.workingSets
+            ?.mapTo(mutableSetOf()) { it.exerciseId }
+            .orEmpty()
+        if (currentExerciseIds.isEmpty()) return null
+        val hasOverlap = candidate.workingSets.any { it.exerciseId in currentExerciseIds }
+        return if (hasOverlap) candidate else null
     }
 
     /** Рабочие подходы прошлых завершённых тренировок только по выбранным упражнениям. */
     suspend fun historicalWorkingSetsForExercises(
         exerciseIds: List<Long>,
         excludeSessionId: Long,
+        beforeStartedAt: Long = Long.MAX_VALUE,
     ): List<SetLogEntity> {
         if (exerciseIds.isEmpty()) return emptyList()
-        return sessionDao.historicalWorkingSetsForExercises(exerciseIds, excludeSessionId)
+        return sessionDao.historicalWorkingSetsForExercises(exerciseIds, excludeSessionId, beforeStartedAt)
     }
 
     // ---------------------------------------------------------- питание
