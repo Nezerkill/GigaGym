@@ -178,6 +178,29 @@ class SettingsViewModel(
     fun setHealthAutoExport(value: Boolean) =
         settings.update { it.copy(healthAutoExport = value) }
 
+    fun setDailyStepsTarget(value: Int) =
+        settings.update { it.copy(dailyStepsTarget = value.coerceIn(500, 100_000)) }
+
+    fun setWaterTrackerEnabled(value: Boolean) =
+        settings.update { it.copy(waterTrackerEnabled = value) }
+
+    fun setWaterTargetMl(value: Int) =
+        settings.update { it.copy(waterTargetMl = value.coerceIn(500, 10_000)) }
+
+    /** Авторасчёт дневной цели воды по последнему весу тела (35 мл/кг). */
+    fun autoCalculateWaterTarget() = viewModelScope.launch {
+        val latestWeight = withContext(Dispatchers.IO) {
+            repository.bodyWeightsOnce().maxByOrNull { it.epochDay }?.kg
+        }
+        if (latestWeight == null) {
+            _messages.emit("Сначала запиши вес тела в разделе «Прогресс»")
+            return@launch
+        }
+        val recommended = ru.gigagym.app.domain.MealTemplateCodec.recommendedWaterMl(latestWeight)
+        setWaterTargetMl(recommended)
+        _messages.emit("Цель воды: $recommended мл (по весу ${latestWeight.format()} кг)")
+    }
+
     fun setNutritionKcalTarget(value: Int) =
         settings.update { it.copy(nutritionKcalTarget = value.coerceIn(800, 10_000)) }
 
@@ -229,7 +252,7 @@ class SettingsViewModel(
         _busy.value = false
     }
 
-    /** Читает сон/шаги/пульс, подтягивает вес и публикует оценку готовности. */
+    /** Читает шаги за сегодня и подтягивает свежий вес из Health Connect. */
     fun importHealth() {
         viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
@@ -238,12 +261,14 @@ class SettingsViewModel(
             val weight = withContext(Dispatchers.IO) {
                 runCatching { health.importLatestWeight() }.getOrNull()
             }
-            val text = buildString {
-                append("Готовность ${snapshot?.readiness ?: "—"}")
-                snapshot?.sleepMinutes?.let { append(" · сон ${it / 60} ч ${it % 60} мин") }
-                snapshot?.steps?.let { append(" · шаги $it") }
-                snapshot?.restingHeartRate?.let { append(" · пульс покоя $it") }
-                if (weight != null) append(" · вес ${weight.format()} кг")
+            val parts = buildList {
+                snapshot?.steps?.let { add("Шаги сегодня: $it") }
+                if (weight != null) add("вес ${weight.format()} кг")
+            }
+            val text = if (parts.isNotEmpty()) {
+                parts.joinToString(" · ")
+            } else {
+                "Данных о шагах и весе пока нет"
             }
             _health.update { it.copy(result = text) }
             _messages.emit(text)

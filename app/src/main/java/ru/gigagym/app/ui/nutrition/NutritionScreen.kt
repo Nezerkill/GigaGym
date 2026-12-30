@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.gigagym.app.R
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.domain.RecentFoodItem
 import ru.gigagym.app.domain.format
@@ -152,6 +153,9 @@ fun NutritionScreen(
     var description by rememberSaveable { mutableStateOf("") }
     var meal by rememberSaveable { mutableStateOf("BREAKFAST") }
     var showManualDialog by rememberSaveable { mutableStateOf(false) }
+    var showMealEditor by remember { mutableStateOf(false) }
+    var editingMealTemplate by remember { mutableStateOf<MealTemplateEntity?>(null) }
+    var selectedMealTemplate by remember { mutableStateOf<MealTemplateEntity?>(null) }
     var editingEntry by remember { mutableStateOf<NutritionEntryEntity?>(null) }
     var showTargetsDialog by rememberSaveable { mutableStateOf(false) }
     var showBarcodeScanner by rememberSaveable { mutableStateOf(false) }
@@ -262,6 +266,16 @@ fun NutritionScreen(
                 )
             }
 
+            if (state.waterTrackerEnabled) {
+                item(key = "water") {
+                    WaterTrackerCard(
+                        ml = state.waterMl,
+                        targetMl = state.waterTargetMl,
+                        onAddMl = viewModel::addWater,
+                    )
+                }
+            }
+
             item(key = "ai") {
                 NutritionAiCard(
                     description = description,
@@ -284,6 +298,17 @@ fun NutritionScreen(
                     },
                     onCancel = viewModel::cancelAnalyzed,
                     onOpenSettings = onOpenSettings,
+                )
+            }
+
+            item(key = "meal-templates") {
+                MealTemplatesCard(
+                    templates = state.mealTemplates,
+                    onCreate = {
+                        editingMealTemplate = null
+                        showMealEditor = true
+                    },
+                    onSelect = { selectedMealTemplate = it },
                 )
             }
 
@@ -318,6 +343,41 @@ fun NutritionScreen(
                 meal = chosenMeal
                 showManualDialog = false
                 viewModel.addManual(chosenMeal, name, grams, kcal, protein, fat, carbs, saveAsProduct)
+            },
+        )
+    }
+
+    selectedMealTemplate?.let { template ->
+        LogMealTemplateDialog(
+            template = template,
+            onDismiss = { selectedMealTemplate = null },
+            onAdd = { mult ->
+                selectedMealTemplate = null
+                viewModel.logMealTemplate(template, mult)
+                scope.launch { snackbarHostState.showSnackbar("Добавлено: ${template.name}") }
+            },
+            onEdit = {
+                selectedMealTemplate = null
+                editingMealTemplate = template
+                showMealEditor = true
+            },
+            onDelete = {
+                selectedMealTemplate = null
+                viewModel.deleteMealTemplate(template.id)
+                scope.launch { snackbarHostState.showSnackbar("Блюдо удалено") }
+            },
+        )
+    }
+
+    if (showMealEditor) {
+        MealTemplateEditorDialog(
+            editing = editingMealTemplate,
+            savedProducts = state.savedProducts,
+            onDismiss = { showMealEditor = false },
+            onSave = { id, name, items ->
+                showMealEditor = false
+                viewModel.saveMealTemplate(id, name, items)
+                scope.launch { snackbarHostState.showSnackbar("Блюдо сохранено: $name") }
             },
         )
     }

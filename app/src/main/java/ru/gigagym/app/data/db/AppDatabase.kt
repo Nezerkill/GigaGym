@@ -10,14 +10,17 @@ import ru.gigagym.app.data.db.dao.TemplateDao
 import ru.gigagym.app.data.db.dao.GoalDao
 import ru.gigagym.app.data.db.dao.BodyMeasurementDao
 import ru.gigagym.app.data.db.dao.FoodProductDao
+import ru.gigagym.app.data.db.dao.MealTemplateDao
 import ru.gigagym.app.data.db.dao.NutritionDao
 import ru.gigagym.app.data.db.dao.ProgressPhotoDao
 import ru.gigagym.app.data.db.dao.TrainingProgramDao
+import ru.gigagym.app.data.db.dao.WaterLogDao
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.GoalEntity
 import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalStatusHistoryEntity
@@ -25,6 +28,7 @@ import ru.gigagym.app.data.db.entity.GoalTestEntity
 import ru.gigagym.app.data.db.entity.PainMarkEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
+import ru.gigagym.app.data.db.entity.WaterLogEntity
 import ru.gigagym.app.data.db.entity.SessionEntity
 import ru.gigagym.app.data.db.entity.SessionExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
@@ -52,8 +56,10 @@ import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
         NutritionEntryEntity::class,
         FoodProductEntity::class,
         ProgressPhotoEntity::class,
+        WaterLogEntity::class,
+        MealTemplateEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -68,6 +74,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun nutritionDao(): NutritionDao
     abstract fun foodProductDao(): FoodProductDao
     abstract fun progressPhotoDao(): ProgressPhotoDao
+    abstract fun waterLogDao(): WaterLogDao
+    abstract fun mealTemplateDao(): MealTemplateDao
 
     companion object {
         const val NAME = "gigagym.db"

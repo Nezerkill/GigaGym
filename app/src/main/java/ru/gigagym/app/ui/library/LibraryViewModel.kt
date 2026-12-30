@@ -16,6 +16,7 @@ import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.seed.ExerciseAliases
+import ru.gigagym.app.domain.BodyweightSupport
 
 @Immutable
 data class LibraryUiState(
@@ -43,7 +44,11 @@ internal fun filterExercises(
 ): List<ExerciseEntity> = exercises.filter { exercise ->
     exercise.isArchived == showArchived &&
         (muscle == null || exercise.muscleGroup == muscle) &&
-        (equipment == null || exercise.equipment == equipment) &&
+        (
+            equipment == null ||
+                exercise.equipment == equipment ||
+                (equipment == Equipment.BODYWEIGHT && BodyweightSupport.isSupported(exercise))
+            ) &&
         ExerciseAliases.matches(exercise.name, query)
 }
 

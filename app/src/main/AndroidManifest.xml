@@ -11,9 +11,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
-    <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
-    <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
 
     <queries>
@@ -122,6 +120,17 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/gigagym_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.StepsNutritionWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/gigagym_steps_nutrition_widget_info" />
         </receiver>
 
         <provider

@@ -86,6 +86,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
     var editPlates by remember { mutableStateOf(false) }
     var editTime by remember { mutableStateOf(false) }
     var editKcal by remember { mutableStateOf(false) }
+    var editStepsTarget by remember { mutableStateOf(false) }
+    var editWaterTarget by remember { mutableStateOf(false) }
     var editProtein by remember { mutableStateOf(false) }
     var editFat by remember { mutableStateOf(false) }
     var editCarbs by remember { mutableStateOf(false) }
@@ -560,11 +562,19 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                 }
             }
 
-            item { SectionTitle("Health Connect") }
+            item { SectionTitle("Шаги и Health Connect") }
             item {
                 AppCard {
+                    ValueRow(
+                        title = "Дневная цель шагов",
+                        value = state.dailyStepsTarget.toString(),
+                        onClick = { editStepsTarget = true },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "Экспорт тренировок и веса",
+                        "Синхронизация с Health Connect",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -578,8 +588,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         health.availability == HealthAvailability.AVAILABLE -> {
                             Text(
                                 "Health Connect доступен. GigaGym записывает завершённые " +
-                                    "тренировки и вес тела. Сон, шаги, пульс покоя и вес " +
-                                    "читаются из Health Connect по кнопке импорта ниже.",
+                                    "тренировки и вес тела, а с твоего разрешения читает " +
+                                    "шаги за сегодня и вес.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -617,7 +627,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             TextAction(
-                                "Импортировать сон, шаги, пульс и вес",
+                                "Импортировать шаги и вес",
                                 onClick = {
                                     healthReadPermissions.launch(viewModel.healthReadPermissions)
                                 },
@@ -695,6 +705,29 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
                         value = state.nutritionCarbsTarget.toString(),
                         onClick = { editCarbs = true },
                     )
+                    Spacer(Modifier.height(10.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(10.dp))
+                    SwitchRow(
+                        title = "Трекер воды",
+                        subtitle = "Показывать карточку воды на главном и в «Питании»",
+                        checked = state.waterTrackerEnabled,
+                        onCheckedChange = viewModel::setWaterTrackerEnabled,
+                    )
+                    if (state.waterTrackerEnabled) {
+                        ValueRow(
+                            title = "Цель воды, мл",
+                            value = "${state.waterTargetMl} мл",
+                            onClick = { editWaterTarget = true },
+                        )
+                        TextAction(
+                            "Рассчитать от веса тела (35 мл/кг)",
+                            onClick = viewModel::autoCalculateWaterTarget,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(6.dp))
                     ValueRow(
                         title = "Ключ Gemini API",
                         value = if (hasGeminiKey) "задан" else "не задан",
@@ -803,6 +836,32 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: (() -> Unit)?) {
             onConfirm = { weights ->
                 editPlates = false
                 viewModel.setPlateWeights(weights)
+            },
+        )
+    }
+    if (editStepsTarget) {
+        NumberInputDialog(
+            title = "Дневная цель шагов",
+            initial = state.dailyStepsTarget.toDouble(),
+            unit = "шагов",
+            allowDecimal = false,
+            onDismiss = { editStepsTarget = false },
+            onConfirm = {
+                editStepsTarget = false
+                viewModel.setDailyStepsTarget(it.toInt())
+            },
+        )
+    }
+    if (editWaterTarget) {
+        NumberInputDialog(
+            title = "Дневная цель воды",
+            initial = state.waterTargetMl.toDouble(),
+            unit = "мл",
+            allowDecimal = false,
+            onDismiss = { editWaterTarget = false },
+            onConfirm = {
+                editWaterTarget = false
+                viewModel.setWaterTargetMl(it.toInt())
             },
         )
     }

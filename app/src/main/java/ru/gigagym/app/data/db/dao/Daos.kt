@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.Flow
 import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
+import ru.gigagym.app.data.db.entity.WaterLogEntity
 import ru.gigagym.app.data.db.entity.TrainingProgramEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
@@ -585,5 +587,49 @@ interface ProgressPhotoDao {
     suspend fun delete(id: Long)
 
     @Query("DELETE FROM progress_photos")
+    suspend fun clear()
+}
+
+@Dao
+interface WaterLogDao {
+
+    @Query("SELECT * FROM water_logs WHERE epochDay = :epochDay ORDER BY createdAt DESC, id DESC")
+    fun observeDay(epochDay: Long): Flow<List<WaterLogEntity>>
+
+    @Query("SELECT * FROM water_logs WHERE epochDay = :epochDay ORDER BY createdAt DESC, id DESC")
+    suspend fun dayOnce(epochDay: Long): List<WaterLogEntity>
+
+    @Query("SELECT * FROM water_logs ORDER BY epochDay DESC, createdAt DESC, id DESC")
+    suspend fun allOnce(): List<WaterLogEntity>
+
+    @Upsert
+    suspend fun upsert(log: WaterLogEntity): Long
+
+    @Query("DELETE FROM water_logs WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM water_logs WHERE epochDay = :epochDay")
+    suspend fun clearDay(epochDay: Long)
+
+    @Query("DELETE FROM water_logs")
+    suspend fun clear()
+}
+
+@Dao
+interface MealTemplateDao {
+
+    @Query("SELECT * FROM meal_templates ORDER BY createdAt DESC, id DESC")
+    fun observeAll(): Flow<List<MealTemplateEntity>>
+
+    @Query("SELECT * FROM meal_templates ORDER BY id")
+    suspend fun allOnce(): List<MealTemplateEntity>
+
+    @Upsert
+    suspend fun upsert(template: MealTemplateEntity): Long
+
+    @Query("DELETE FROM meal_templates WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM meal_templates")
     suspend fun clear()
 }

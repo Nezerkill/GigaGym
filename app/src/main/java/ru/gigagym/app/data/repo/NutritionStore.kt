@@ -4,7 +4,11 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import ru.gigagym.app.data.db.AppDatabase
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
+import ru.gigagym.app.data.db.entity.WaterLogEntity
+import ru.gigagym.app.domain.MealTemplateCodec
+import ru.gigagym.app.domain.MealTemplateItem
 
 /** Доменный стор питания и локального каталога/кэша продуктов. */
 internal class NutritionStore(
@@ -13,9 +17,91 @@ internal class NutritionStore(
 ) {
     private val nutritionDao = db.nutritionDao()
     private val foodProductDao = db.foodProductDao()
+    private val waterLogDao = db.waterLogDao()
+    private val mealTemplateDao = db.mealTemplateDao()
 
     val allNutrition: Flow<List<NutritionEntryEntity>> = nutritionDao.observeAll()
     val foodProducts: Flow<List<FoodProductEntity>> = foodProductDao.observeAll()
+    val mealTemplates: Flow<List<MealTemplateEntity>> = mealTemplateDao.observeAll()
+
+    fun waterLogs(epochDay: Long): Flow<List<WaterLogEntity>> =
+        waterLogDao.observeDay(epochDay)
+
+    suspend fun waterMlOnce(epochDay: Long): Int =
+        waterLogDao.dayOnce(epochDay).sumOf { it.ml }.coerceAtLeast(0)
+
+    suspend fun addWater(epochDay: Long, deltaMl: Int) {
+        if (deltaMl == 0) return
+        db.withTransaction {
+            val current = waterLogDao.dayOnce(epochDay).sumOf { it.ml }
+            val safeDelta = if (current + deltaMl < 0) -current else deltaMl
+            if (safeDelta != 0) {
+                waterLogDao.upsert(
+                    WaterLogEntity(
+                        epochDay = epochDay,
+                        ml = safeDelta,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+        notifyChanged()
+    }
+
+    suspend fun clearWaterDay(epochDay: Long) {
+        waterLogDao.clearDay(epochDay)
+        notifyChanged()
+    }
+
+    suspend fun saveMealTemplate(id: Long, name: String, items: List<MealTemplateItem>): Long {
+        val cleanName = name.trim().take(120)
+        if (cleanName.isBlank() || items.isEmpty()) return 0L
+        val saved = mealTemplateDao.upsert(
+            MealTemplateEntity(
+                id = id,
+                name = cleanName,
+                itemsJson = MealTemplateCodec.encode(items),
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+        notifyChanged()
+        return if (saved > 0) saved else id
+    }
+
+    suspend fun deleteMealTemplate(id: Long) {
+        mealTemplateDao.delete(id)
+        notifyChanged()
+    }
+
+    suspend fun logMealTemplate(
+        template: MealTemplateEntity,
+        epochDay: Long,
+        multiplier: Double = 1.0,
+    ): Int {
+        val items = MealTemplateCodec.decode(template.itemsJson)
+        if (items.isEmpty()) return 0
+        val totals = MealTemplateCodec.totals(items, multiplier)
+        val suffix = if (kotlin.math.abs(multiplier - 1.0) > 0.01) {
+            " (${multiplier.toString().replace('.', ',')}×)"
+        } else {
+            ""
+        }
+        nutritionDao.upsert(
+            NutritionEntryEntity(
+                epochDay = epochDay,
+                meal = "SNACK",
+                name = "${template.name}$suffix".take(120),
+                grams = totals.totalGrams,
+                kcal = totals.totalKcal,
+                proteinG = totals.totalProteinG,
+                fatG = totals.totalFatG,
+                carbsG = totals.totalCarbsG,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+        notifyChanged()
+        return 1
+    }
 
     fun entries(epochDay: Long): Flow<List<NutritionEntryEntity>> =
         nutritionDao.observeDay(epochDay)

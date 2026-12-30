@@ -9,6 +9,7 @@ import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.GoalEntity
 import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalStatusHistoryEntity
@@ -21,6 +22,7 @@ import ru.gigagym.app.data.db.entity.SessionExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
 import ru.gigagym.app.data.db.entity.TrainingProgramEntity
+import ru.gigagym.app.data.db.entity.WaterLogEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.db.relation.SessionWithData
 import ru.gigagym.app.data.db.relation.TemplateWithExercises
@@ -98,6 +100,7 @@ class GymRepository(
     val goalTests: Flow<List<GoalTestEntity>> = goalStore.goalTests
     val allNutrition: Flow<List<NutritionEntryEntity>> = nutritionStore.allNutrition
     val foodProducts: Flow<List<FoodProductEntity>> = nutritionStore.foodProducts
+    val mealTemplates: Flow<List<MealTemplateEntity>> = nutritionStore.mealTemplates
     val progressPhotos: Flow<List<ProgressPhotoEntity>> = progressPhotoDao.observeAll()
 
     fun goalWithCriteria(id: Long): Flow<GoalWithCriteria?> = goalStore.goalWithCriteria(id)
@@ -383,6 +386,8 @@ class GymRepository(
             nutritionDao.clear()
             foodProductDao.clear()
             progressPhotoDao.clear()
+            db.waterLogDao().clear()
+            db.mealTemplateDao().clear()
 
             programDao.upsert(
                 TrainingProgramEntity(
@@ -1162,6 +1167,35 @@ class GymRepository(
 
     suspend fun saveFoodProduct(product: FoodProductEntity): Long =
         nutritionStore.saveProduct(product)
+
+    // ---------------------------------------------------------- вода и шаблоны блюд
+
+    fun waterLogs(epochDay: Long): Flow<List<WaterLogEntity>> =
+        nutritionStore.waterLogs(epochDay)
+
+    suspend fun waterMlOnce(epochDay: Long): Int =
+        nutritionStore.waterMlOnce(epochDay)
+
+    suspend fun addWaterMl(epochDay: Long, deltaMl: Int) =
+        nutritionStore.addWater(epochDay, deltaMl)
+
+    suspend fun clearWaterDay(epochDay: Long) =
+        nutritionStore.clearWaterDay(epochDay)
+
+    suspend fun saveMealTemplate(
+        id: Long,
+        name: String,
+        items: List<ru.gigagym.app.domain.MealTemplateItem>,
+    ): Long = nutritionStore.saveMealTemplate(id, name, items)
+
+    suspend fun deleteMealTemplate(id: Long) =
+        nutritionStore.deleteMealTemplate(id)
+
+    suspend fun logMealTemplate(
+        template: MealTemplateEntity,
+        epochDay: Long,
+        multiplier: Double = 1.0,
+    ): Int = nutritionStore.logMealTemplate(template, epochDay, multiplier)
 
     // ---------------------------------------------------------- фото прогресса
 

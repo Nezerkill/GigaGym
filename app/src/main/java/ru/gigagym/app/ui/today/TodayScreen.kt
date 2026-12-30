@@ -12,6 +12,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -57,8 +60,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,7 +78,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.gigagym.app.R
 import ru.gigagym.app.data.model.MuscleGroup
-import ru.gigagym.app.data.health.HealthSnapshot
 import ru.gigagym.app.data.reminder.NotificationChannels
 import ru.gigagym.app.data.reminder.RestFallback
 import ru.gigagym.app.data.reminder.restFallback
@@ -82,6 +90,7 @@ import ru.gigagym.app.ui.components.LoadingScreen
 import ru.gigagym.app.ui.components.QuietButton
 import ru.gigagym.app.ui.components.ScreenTopBar
 import ru.gigagym.app.ui.components.SectionTitle
+import ru.gigagym.app.ui.nutrition.WaterTrackerCard
 import ru.gigagym.app.ui.util.FinishWorkoutDialog
 import ru.gigagym.app.util.Dates
 import ru.gigagym.app.util.Plurals
@@ -97,10 +106,12 @@ fun TodayScreen(
     onFinishedSession: (Long?) -> Unit,
     onOpenExercise: (Long) -> Unit,
     onOpenNutrition: () -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val nutritionToday by viewModel.nutritionToday.collectAsStateWithLifecycle()
-    val healthSnapshot by viewModel.healthSnapshot.collectAsStateWithLifecycle()
+    val stepsToday by viewModel.stepsToday.collectAsStateWithLifecycle()
+    val waterToday by viewModel.waterToday.collectAsStateWithLifecycle()
     val restAlerts by viewModel.restAlerts.collectAsStateWithLifecycle()
     val weightNotice by viewModel.weightNotice.collectAsStateWithLifecycle()
     var showFinish by remember { mutableStateOf(false) }
@@ -165,7 +176,10 @@ fun TodayScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshDate()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshDate()
+                viewModel.refreshHealth()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -378,8 +392,23 @@ fun TodayScreen(
                 NutritionTodayCard(nutrition = nutritionToday, onClick = onOpenNutrition)
             }
 
-            healthSnapshot?.let { snapshot ->
-                item { ReadinessCard(snapshot) }
+            item {
+                StepsTodayCard(
+                    stepsToday = stepsToday,
+                    onClick = {
+                        if (stepsToday.steps == null) onOpenSettings() else viewModel.refreshHealth()
+                    },
+                )
+            }
+
+            if (waterToday.enabled) {
+                item {
+                    WaterTrackerCard(
+                        ml = waterToday.ml,
+                        targetMl = waterToday.targetMl,
+                        onAddMl = viewModel::addWater,
+                    )
+                }
             }
 
             if (state.isTrainingDay) {
@@ -664,36 +693,120 @@ private fun DaySwitcher(
         }
     }
 }
-/** Готовность по данным Health Connect: сон, шаги, пульс покоя и вес. */
+/** Плашка шагов за сегодня с кольцом прогресса по дневной цели из настроек. */
 @Composable
-private fun ReadinessCard(snapshot: HealthSnapshot) {
-    AppCard {
-        Text(
-            "Готовность ${snapshot.readiness ?: "—"}",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        val details = buildList {
-            snapshot.sleepMinutes?.let { add("сон ${it / 60} ч ${it % 60} мин") }
-            snapshot.steps?.let { add("шаги $it") }
-            snapshot.restingHeartRate?.let { add("пульс покоя $it") }
-            snapshot.weightKg?.let { add("вес ${it.format()} кг") }
-        }.joinToString(" · ")
-        if (details.isNotBlank()) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                details,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+internal fun StepsTodayCard(
+    stepsToday: StepsToday,
+    onClick: () -> Unit,
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = stepsToday.progress,
+        animationSpec = tween(durationMillis = 450),
+        label = "stepsProgress",
+    )
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val progressColor = MaterialTheme.colorScheme.primary
+    val countText = stepsToday.steps?.let(::formatStepCount) ?: "—"
+    val targetText = formatStepCount(stepsToday.target)
+    val subtitleText = when {
+        stepsToday.steps == null -> "Цель $targetText · подключи Health Connect"
+        stepsToday.reachedGoal -> "Цель $targetText выполнена"
+        else -> "из $targetText шагов"
+    }
+    val ringDescription = if (stepsToday.steps != null) {
+        "Шаги: ${stepsToday.steps} из ${stepsToday.target}, ${stepsToday.percent} процентов"
+    } else {
+        "Шаги не подключены, цель ${stepsToday.target}"
+    }
+
+    AppCard(onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Шаги",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = countText,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (stepsToday.steps != null) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (stepsToday.reachedGoal) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (stepsToday.reachedGoal) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(58.dp)
+                    .semantics { contentDescription = ringDescription },
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 6.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                    if (animatedProgress > 0.001f) {
+                        drawArc(
+                            color = progressColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * animatedProgress,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+                Text(
+                    text = if (stepsToday.steps != null) "${stepsToday.percent}%" else "0%",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (stepsToday.reachedGoal) {
+                        MaterialTheme.colorScheme.primary
+                    } else if (stepsToday.steps != null) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                )
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Из Health Connect. Оценка грубая: помогает заметить недосып, а не ставит диагноз.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
+
+internal fun formatStepCount(steps: Int): String =
+    steps.toString().reversed().chunked(3).joinToString("\u00A0").reversed()
 
 /** Вибрация конца отдыха, когда системное уведомление показать нельзя. */
 private fun vibrateForRest(context: Context) {

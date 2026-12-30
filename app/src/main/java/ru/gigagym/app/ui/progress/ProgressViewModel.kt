@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -17,17 +18,30 @@ import ru.gigagym.app.data.db.entity.BodyMeasurementEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.db.entity.ProgressPhotoEntity
+import ru.gigagym.app.data.health.HealthConnectExporter
 import ru.gigagym.app.data.media.PhotoStore
 import ru.gigagym.app.data.model.BodyMeasurementType
+import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.model.ProgressPhotoPose
 import ru.gigagym.app.data.repo.GymRepository
 import ru.gigagym.app.data.repo.HistoryMapper
+import ru.gigagym.app.data.settings.AppSettings
 import ru.gigagym.app.domain.DailyNutritionSummary
+import ru.gigagym.app.domain.DigestPeriod
+import ru.gigagym.app.domain.LifterSex
 import ru.gigagym.app.domain.Metrics
+import ru.gigagym.app.domain.MuscleBalanceAnalyzer
+import ru.gigagym.app.domain.MuscleBalanceReport
 import ru.gigagym.app.domain.MuscleGroupVolume
 import ru.gigagym.app.domain.NutritionLogic
+import ru.gigagym.app.domain.PeriodDigest
+import ru.gigagym.app.domain.PeriodDigestCalculator
+import ru.gigagym.app.domain.StrengthStandards
+import ru.gigagym.app.domain.StrengthStandardsSummary
 import ru.gigagym.app.domain.TrainingLoad
 import ru.gigagym.app.domain.WeeklyVolume
+import ru.gigagym.app.domain.YearActivityHeatmap
+import ru.gigagym.app.domain.YearHeatmapData
 import ru.gigagym.app.util.Plurals
 import ru.gigagym.app.util.plural
 import java.time.LocalDate
@@ -70,6 +84,18 @@ data class ProgressUiState(
     val nutritionHistory: List<DailyNutritionSummary> = emptyList(),
     /** Фото прогресса тела (свежие сверху). */
     val progressPhotos: List<ProgressPhotoEntity> = emptyList(),
+    /** Силовые стандарты и индекс DOTS / Wilks. */
+    val strengthStandards: StrengthStandardsSummary? = null,
+    val lifterSex: LifterSex = LifterSex.MALE,
+    /** Годовая тепловая карта тренировок. */
+    val yearHeatmap: YearHeatmapData = YearHeatmapData(emptyList(), 0, 0, 0, 0.0, 0),
+    val heatmapMuscle: MuscleGroup? = null,
+    /** Баланс мышц за выбранное окно (7 или 28 дней). */
+    val muscleBalance: MuscleBalanceReport = MuscleBalanceReport(28, emptyList(), ""),
+    val balanceWindowDays: Int = 28,
+    /** Отчёт за неделю или месяц. */
+    val digestPeriod: DigestPeriod = DigestPeriod.WEEK,
+    val periodDigest: PeriodDigest? = null,
 )
 
 private data class ProgressExtras(
@@ -78,16 +104,49 @@ private data class ProgressExtras(
     val photos: List<ProgressPhotoEntity>,
 )
 
+private data class AnalyticsFilters(
+    val sex: LifterSex,
+    val heatmapMuscle: MuscleGroup?,
+    val balanceWindowDays: Int,
+    val digestPeriod: DigestPeriod,
+    val todaySteps: Int?,
+)
+
 class ProgressViewModel(
     private val repository: GymRepository,
     private val photos: PhotoStore? = null,
+    private val settings: AppSettings? = null,
+    private val health: HealthConnectExporter? = null,
 ) : ViewModel() {
 
+    private val lifterSex = MutableStateFlow(LifterSex.MALE)
+    private val heatmapMuscle = MutableStateFlow<MuscleGroup?>(null)
+    private val balanceWindowDays = MutableStateFlow(28)
+    private val digestPeriod = MutableStateFlow(DigestPeriod.WEEK)
+    private val todaySteps = MutableStateFlow<Int?>(null)
+
+    init {
+        if (health != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                todaySteps.value = runCatching { health.snapshot().steps }.getOrNull()
+            }
+        }
+    }
+
+    fun setLifterSex(sex: LifterSex) { lifterSex.value = sex }
+    fun setHeatmapMuscle(group: MuscleGroup?) { heatmapMuscle.value = group }
+    fun setBalanceWindowDays(days: Int) { balanceWindowDays.value = days }
+    fun setDigestPeriod(period: DigestPeriod) { digestPeriod.value = period }
+
     val state: StateFlow<ProgressUiState> = combine(
-        repository.sessions,
-        repository.exercises,
-        repository.bodyWeights,
-        repository.cardio,
+        combine(
+            repository.sessions,
+            repository.exercises,
+            repository.bodyWeights,
+            repository.cardio,
+        ) { sessions, exercises, weights, cardio ->
+            QuadBase(sessions, exercises, weights, cardio)
+        },
         combine(
             repository.measurements,
             repository.allNutrition,
@@ -95,7 +154,20 @@ class ProgressViewModel(
         ) { measurements, nutrition, progressPhotos ->
             ProgressExtras(measurements, nutrition, progressPhotos)
         },
-    ) { sessions, exercises, weights, cardio, extras ->
+        combine(
+            lifterSex,
+            heatmapMuscle,
+            balanceWindowDays,
+            digestPeriod,
+            todaySteps,
+        ) { sex, muscle, window, period, steps ->
+            AnalyticsFilters(sex, muscle, window, period, steps)
+        },
+    ) { base, extras, filters ->
+        val sessions = base.sessions
+        val exercises = base.exercises
+        val weights = base.weights
+        val cardio = base.cardio
         val measurements = extras.measurements
         val today = LocalDate.now()
         val finished = sessions.filter { it.session.finishedAt != null }
@@ -149,6 +221,37 @@ class ProgressViewModel(
                 days = 30,
             ),
             progressPhotos = extras.photos,
+            strengthStandards = StrengthStandards.evaluate(
+                sessions = finished,
+                exercisesById = exerciseById,
+                bodyWeightKg = latestWeight?.kg,
+                sex = filters.sex,
+            ),
+            lifterSex = filters.sex,
+            yearHeatmap = YearActivityHeatmap.build(
+                sessions = finished,
+                exercisesById = exerciseById,
+                today = today,
+                muscleFilter = filters.heatmapMuscle,
+            ),
+            heatmapMuscle = filters.heatmapMuscle,
+            muscleBalance = MuscleBalanceAnalyzer.analyze(
+                sessions = finished,
+                exercisesById = exerciseById,
+                today = today,
+                windowDays = filters.balanceWindowDays,
+            ),
+            balanceWindowDays = filters.balanceWindowDays,
+            digestPeriod = filters.digestPeriod,
+            periodDigest = PeriodDigestCalculator.build(
+                period = filters.digestPeriod,
+                today = today,
+                sessions = finished,
+                exercisesById = exerciseById,
+                nutritionEntries = extras.nutrition,
+                todaySteps = filters.todaySteps,
+                stepsTarget = settings?.current?.dailyStepsTarget ?: 10_000,
+            ),
         )
     }
         // Рекорды и недельный объём пересчитываются по всей истории: с главного
@@ -267,6 +370,13 @@ class ProgressViewModel(
     private companion object {
         val MEASUREMENT_TYPES = BodyMeasurementType.codes
     }
+
+    private data class QuadBase(
+        val sessions: List<ru.gigagym.app.data.db.relation.SessionWithData>,
+        val exercises: List<ru.gigagym.app.data.db.entity.ExerciseEntity>,
+        val weights: List<BodyWeightEntity>,
+        val cardio: List<CardioLogEntity>,
+    )
 }
 
 /** Изменение веса и честная длина окна: 30 дней или весь доступный период. */

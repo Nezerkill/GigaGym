@@ -375,3 +375,24 @@ data class ProgressPhotoEntity(
     @ColumnInfo(defaultValue = "''") val note: String = "",
     @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
 )
+
+/** Запись выпитой воды за день (мл). */
+@Entity(
+    tableName = "water_logs",
+    indices = [Index("epochDay")],
+)
+data class WaterLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val epochDay: Long,
+    val ml: Int,
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
+)
+
+/** Шаблон блюда/приёма пищи из нескольких ингредиентов (JSON-список). */
+@Entity(tableName = "meal_templates")
+data class MealTemplateEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(defaultValue = "'[]'") val itemsJson: String = "[]",
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
+)

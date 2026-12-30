@@ -83,6 +83,7 @@ import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.RirLevel
 import ru.gigagym.app.data.reminder.ExactAlarms
 import ru.gigagym.app.data.media.previewPhoto
+import ru.gigagym.app.domain.BodyweightSupport
 import ru.gigagym.app.domain.WarmupCalculator
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.domain.roundTo
@@ -718,6 +719,9 @@ private fun WorkoutExerciseCard(
     val workingCount = item.workingSets.size
     val exerciseKey = item.exercise.id
     var weight by rememberSaveable(item.sessionExerciseId, exerciseKey, workingCount) { mutableDoubleStateOf(defaultWeight) }
+    var lastNonZeroWeight by rememberSaveable(item.sessionExerciseId, exerciseKey) {
+        mutableDoubleStateOf(defaultWeight.takeIf { it > 0.0 } ?: step)
+    }
     var reps by rememberSaveable(item.sessionExerciseId, exerciseKey, workingCount) {
         mutableIntStateOf(
             item.workingSets.lastOrNull()?.let {
@@ -743,7 +747,9 @@ private fun WorkoutExerciseCard(
 
     val timed = item.exercise.isTimed
     val distanceMode = timed && item.exercise.distanceCapable && useMeters
+    val supportsBodyweight = remember(item.exercise) { BodyweightSupport.isSupported(item.exercise) }
     val showWeight = !(timed && item.exercise.equipment == ru.gigagym.app.data.model.Equipment.BODYWEIGHT)
+    val isBodyweightMode = supportsBodyweight && weight <= 0.001
     val done = item.workingSets.size
     val complete = done >= item.plannedSets
 
@@ -948,7 +954,11 @@ private fun WorkoutExerciseCard(
                     )
                     Text(
                         buildString {
-                            if (set.weightKg > 0) append("${set.weightKg.format()} кг × ")
+                            if (set.weightKg > 0) {
+                                append("${set.weightKg.format()} кг × ")
+                            } else if (!timed && item.exercise.equipment != Equipment.BODYWEIGHT) {
+                                append("Свой вес · ")
+                            }
                             append(set.quantityLabel())
                             set.rir?.let { append(" · ${it.shortLabel}") }
                             if (set.note.isNotBlank()) append(" · ${set.note}")
@@ -981,10 +991,18 @@ private fun WorkoutExerciseCard(
                 if (showWeight) {
                     CompactStepper(
                         label = "Вес",
-                        value = weight.format(),
-                        unit = "кг",
-                        onMinus = { weight = ((weight - step).coerceAtLeast(0.0)).roundTo(3) },
-                        onPlus = { weight = (weight + step).roundTo(3) },
+                        value = if (isBodyweightMode) "Свой" else weight.format(),
+                        unit = if (isBodyweightMode) "вес" else "кг",
+                        onMinus = {
+                            val next = ((weight - step).coerceAtLeast(0.0)).roundTo(3)
+                            if (next > 0.0) lastNonZeroWeight = next
+                            weight = next
+                        },
+                        onPlus = {
+                            val next = (weight + step).roundTo(3)
+                            if (next > 0.0) lastNonZeroWeight = next
+                            weight = next
+                        },
                         onClick = { editWeight = true },
                         modifier = Modifier.weight(1f),
                     )
@@ -1022,6 +1040,39 @@ private fun WorkoutExerciseCard(
                 )
             }
             if (showWeight) {
+                if (supportsBodyweight) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = isBodyweightMode,
+                            onClick = {
+                                if (isBodyweightMode) {
+                                    weight = lastNonZeroWeight.takeIf { it > 0.0 } ?: step
+                                } else {
+                                    if (weight > 0.0) lastNonZeroWeight = weight
+                                    weight = 0.0
+                                }
+                            },
+                            leadingIcon = if (isBodyweightMode) {
+                                {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            label = { Text("Свой вес") },
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1175,6 +1226,7 @@ private fun WorkoutExerciseCard(
             unit = "кг",
             onDismiss = { editWeight = false },
             onConfirm = {
+                if (it > 0.0) lastNonZeroWeight = it
                 weight = it
                 editWeight = false
             },
@@ -1327,9 +1379,9 @@ private fun TimedSetStopwatch(
     }
 }
 
-private fun updateNeedsWeight(item: WorkoutItemUi): Boolean =
-    // Собственный вес можно записать с 0 кг: вес — необязательная добавка.
-    item.exercise.equipment != ru.gigagym.app.data.model.Equipment.BODYWEIGHT
+internal fun updateNeedsWeight(item: WorkoutItemUi): Boolean =
+    // Упражнения с поддержкой собственного веса можно записать с 0 кг.
+    !BodyweightSupport.isSupported(item.exercise)
 
 @Composable
 private fun CompactStepper(

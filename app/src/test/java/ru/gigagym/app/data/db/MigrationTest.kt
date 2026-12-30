@@ -275,7 +275,33 @@ class MigrationTest {
     }
 
     @Test
-    fun `сквозная миграция 1 в 8 сохраняет данные и совпадает со схемой`() {
+    fun `миграция 8 в 9 создаёт таблицы воды и шаблонов блюд`() {
+        createSchema(schema(8))
+
+        MigrationSql.V8_TO_V9.forEach(::exec)
+
+        exec(
+            """
+            INSERT INTO water_logs (epochDay, ml, createdAt)
+            VALUES (20200, 250, 1000)
+            """.trimIndent(),
+        )
+        assertEquals(1, count("water_logs"))
+        assertEquals("250", text("SELECT ml FROM water_logs WHERE epochDay = 20200"))
+
+        exec(
+            """
+            INSERT INTO meal_templates (name, itemsJson, createdAt)
+            VALUES ('Завтрак', '[]', 1000)
+            """.trimIndent(),
+        )
+        assertEquals(1, count("meal_templates"))
+        assertEquals("Завтрак", text("SELECT name FROM meal_templates"))
+        assertSchemaMatches(schema(9))
+    }
+
+    @Test
+    fun `сквозная миграция 1 в 9 сохраняет данные и совпадает со схемой`() {
         createSchema(schema(1))
         insertV1Data()
 
@@ -286,6 +312,7 @@ class MigrationTest {
         MigrationSql.V5_TO_V6.forEach(::exec)
         MigrationSql.V6_TO_V7.forEach(::exec)
         MigrationSql.V7_TO_V8.forEach(::exec)
+        MigrationSql.V8_TO_V9.forEach(::exec)
 
         assertEquals(2, count("exercises"))
         assertEquals(1, count("sessions"))
@@ -295,7 +322,9 @@ class MigrationTest {
         assertEquals(1, count("training_programs"))
         assertEquals(0, count("food_products"))
         assertEquals(0, count("progress_photos"))
-        assertSchemaMatches(schema(8))
+        assertEquals(0, count("water_logs"))
+        assertEquals(0, count("meal_templates"))
+        assertSchemaMatches(schema(9))
     }
 
     private fun migrationV3ToV4(): List<String> = MigrationSql.V3_TO_V4

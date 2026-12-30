@@ -180,6 +180,31 @@ fun ProgressScreen(
                 ProgressTab.OVERVIEW -> {
                     item(key = "overview") { OverviewCard(state) }
 
+                    item(key = "period-digest") {
+                        PeriodDigestCard(
+                            period = state.digestPeriod,
+                            digest = state.periodDigest,
+                            onSelectPeriod = viewModel::setDigestPeriod,
+                        )
+                    }
+
+                    item(key = "year-heatmap") {
+                        YearActivityHeatmapCard(
+                            data = state.yearHeatmap,
+                            selectedMuscle = state.heatmapMuscle,
+                            onSelectMuscle = viewModel::setHeatmapMuscle,
+                        )
+                    }
+
+                    item(key = "strength-standards") {
+                        StrengthStandardsCard(
+                            summary = state.strengthStandards,
+                            hasBodyWeight = state.currentWeightKg != null,
+                            sex = state.lifterSex,
+                            onSelectSex = viewModel::setLifterSex,
+                        )
+                    }
+
                     item(key = "goals-card") {
                         AppCard(onClick = onOpenGoals) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -280,6 +305,14 @@ fun ProgressScreen(
 
                     item(key = "mvol-title") { SectionTitle("Объём по группам мышц") }
                     item(key = "mvol-card") { MuscleGroupVolumeCard(state.muscleVolume) }
+
+                    item(key = "balance-card") {
+                        MuscleBalanceCard(
+                            report = state.muscleBalance,
+                            windowDays = state.balanceWindowDays,
+                            onSelectWindow = viewModel::setBalanceWindowDays,
+                        )
+                    }
 
                     item(key = "acwr-title") { SectionTitle("Нагрузка и восстановление") }
                     item(key = "acwr-card") { TrainingLoadCard(state.trainingLoad) }

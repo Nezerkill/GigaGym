@@ -200,4 +200,24 @@ object MigrationSql {
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS `index_progress_photos_epochDay` ON `progress_photos` (`epochDay`)",
     )
+
+    val V8_TO_V9: List<String> = listOf(
+        """
+        CREATE TABLE IF NOT EXISTS `water_logs` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `epochDay` INTEGER NOT NULL,
+            `ml` INTEGER NOT NULL,
+            `createdAt` INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+        "CREATE INDEX IF NOT EXISTS `index_water_logs_epochDay` ON `water_logs` (`epochDay`)",
+        """
+        CREATE TABLE IF NOT EXISTS `meal_templates` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `name` TEXT NOT NULL,
+            `itemsJson` TEXT NOT NULL DEFAULT '[]',
+            `createdAt` INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+    )
 }

@@ -15,6 +15,7 @@ import ru.gigagym.app.data.db.entity.BodyWeightEntity
 import ru.gigagym.app.data.db.entity.CardioLogEntity
 import ru.gigagym.app.data.db.entity.ExerciseEntity
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.GoalCriterionEntity
 import ru.gigagym.app.data.db.entity.GoalEntity
 import ru.gigagym.app.data.db.entity.GoalStatusHistoryEntity
@@ -27,6 +28,7 @@ import ru.gigagym.app.data.db.entity.SessionExerciseEntity
 import ru.gigagym.app.data.db.entity.SetLogEntity
 import ru.gigagym.app.data.db.entity.TemplateExerciseEntity
 import ru.gigagym.app.data.db.entity.TrainingProgramEntity
+import ru.gigagym.app.data.db.entity.WaterLogEntity
 import ru.gigagym.app.data.db.entity.WorkoutTemplateEntity
 import ru.gigagym.app.data.media.PhotoStore
 import ru.gigagym.app.data.model.BodyMeasurementType
@@ -112,6 +114,22 @@ data class ProgressPhotoDto(
     val photoBase64: String? = null,
     val pose: String = "FRONT",
     val note: String = "",
+    val createdAt: Long = 0,
+)
+
+@Serializable
+data class WaterLogDto(
+    val id: Long,
+    val epochDay: Long,
+    val ml: Int,
+    val createdAt: Long = 0,
+)
+
+@Serializable
+data class MealTemplateDto(
+    val id: Long,
+    val name: String,
+    val itemsJson: String = "[]",
     val createdAt: Long = 0,
 )
 
@@ -306,6 +324,10 @@ data class BackupPayload(
     val foodProducts: List<FoodProductDto> = emptyList(),
     /** Фото прогресса тела (с base64). */
     val progressPhotos: List<ProgressPhotoDto> = emptyList(),
+    /** Записи трекера воды. */
+    val waterLogs: List<WaterLogDto> = emptyList(),
+    /** Сохранённые блюда / рецепты. */
+    val mealTemplates: List<MealTemplateDto> = emptyList(),
 )
 
 data class ImportResult(
@@ -356,6 +378,8 @@ class BackupManager(
         val nutrition: List<NutritionEntryEntity>,
         val foodProducts: List<FoodProductEntity>,
         val progressPhotos: List<ProgressPhotoEntity>,
+        val waterLogs: List<WaterLogEntity>,
+        val mealTemplates: List<MealTemplateEntity>,
         val cardio: List<CardioLogEntity>,
         val painMarks: List<PainMarkEntity>,
         val goals: List<GoalEntity>,
@@ -381,6 +405,8 @@ class BackupManager(
                 nutrition = db.nutritionDao().allOnce(),
                 foodProducts = db.foodProductDao().allOnce(),
                 progressPhotos = db.progressPhotoDao().allOnce(),
+                waterLogs = db.waterLogDao().allOnce(),
+                mealTemplates = db.mealTemplateDao().allOnce(),
                 cardio = db.metricsDao().cardioOnce(),
                 painMarks = db.exerciseDao().painMarksOnce(),
                 goals = db.goalDao().goalsOnce(),
@@ -446,6 +472,12 @@ class BackupManager(
                     note = it.note,
                     createdAt = it.createdAt,
                 )
+            },
+            waterLogs = snap.waterLogs.map {
+                WaterLogDto(it.id, it.epochDay, it.ml, it.createdAt)
+            },
+            mealTemplates = snap.mealTemplates.map {
+                MealTemplateDto(it.id, it.name, it.itemsJson, it.createdAt)
             },
             templateItems = snap.items.map {
                 TemplateItemDto(
@@ -922,6 +954,25 @@ class BackupManager(
                 )
             }
 
+            val waterLogs = payload.waterLogs.distinctBy { it.id }.map {
+                WaterLogEntity(
+                    id = it.id,
+                    epochDay = it.epochDay,
+                    ml = it.ml.coerceIn(-10_000, 10_000),
+                    createdAt = it.createdAt,
+                )
+            }
+            val mealTemplates = payload.mealTemplates.distinctBy { it.id }.mapNotNull { dto ->
+                val cleanName = dto.name.trim().take(120)
+                if (cleanName.isBlank()) return@mapNotNull null
+                MealTemplateEntity(
+                    id = dto.id,
+                    name = cleanName,
+                    itemsJson = dto.itemsJson.take(50_000),
+                    createdAt = dto.createdAt,
+                )
+            }
+
             db.withTransaction {
                 db.goalDao().clearTests()
                 db.goalDao().clearStatusHistory()
@@ -941,6 +992,8 @@ class BackupManager(
                 db.nutritionDao().clear()
                 db.foodProductDao().clear()
                 db.progressPhotoDao().clear()
+                db.waterLogDao().clear()
+                db.mealTemplateDao().clear()
 
                 db.exerciseDao().insertAll(exercises)
                 programs.forEach { db.trainingProgramDao().upsert(it) }
@@ -960,6 +1013,8 @@ class BackupManager(
                 nutrition.forEach { db.nutritionDao().upsert(it) }
                 foodProducts.forEach { db.foodProductDao().upsert(it) }
                 progressPhotos.forEach { db.progressPhotoDao().upsert(it) }
+                waterLogs.forEach { db.waterLogDao().upsert(it) }
+                mealTemplates.forEach { db.mealTemplateDao().upsert(it) }
             }
         } catch (cancelled: CancellationException) {
             createdPhotos.forEach(photos::delete)

@@ -20,6 +20,7 @@ import ru.gigagym.app.ui.theme.GigaGymTheme
 class MainActivity : ComponentActivity() {
 
     private val openWorkout = mutableStateOf(false)
+    private val openNutrition = mutableStateOf(false)
     private val openStartTemplateId = mutableStateOf<Long?>(null)
     private val openGoalId = mutableStateOf<Long?>(null)
 
@@ -32,10 +33,12 @@ class MainActivity : ComponentActivity() {
         // уже были обработаны и не должны открывать экран снова. Читаем и
         // удаляем их всегда, чтобы они не остались в Intent.
         val open = takeOpenWorkout(intent)
+        val openNutr = takeOpenNutrition(intent)
         val startTemplateId = takeStartTemplate(intent)
         val goalId = takeGoalId(intent)
         if (savedInstanceState == null) {
             openWorkout.value = open
+            openNutrition.value = openNutr
             openStartTemplateId.value = startTemplateId
             openGoalId.value = goalId
         }
@@ -60,11 +63,13 @@ class MainActivity : ComponentActivity() {
                     GigaGymNav(
                         container = container,
                         openWorkout = openWorkout.value,
+                        openNutrition = openNutrition.value,
                         openStartTemplateId = openStartTemplateId.value,
                         openGoalId = openGoalId.value,
                         onStartTemplateConsumed = { openStartTemplateId.value = null },
                         onOpenGoalConsumed = { openGoalId.value = null },
                         onOpenWorkoutConsumed = { openWorkout.value = false },
+                        onOpenNutritionConsumed = { openNutrition.value = false },
                     )
                 }
             }
@@ -85,6 +90,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (takeOpenWorkout(intent)) openWorkout.value = true
+        if (takeOpenNutrition(intent)) openNutrition.value = true
         takeStartTemplate(intent)?.let { openStartTemplateId.value = it }
         takeGoalId(intent)?.let { openGoalId.value = it }
     }
@@ -101,6 +107,13 @@ class MainActivity : ComponentActivity() {
         val byExtra = intent.getBooleanExtra(EXTRA_OPEN_WORKOUT, false)
         intent.removeExtra(EXTRA_OPEN_WORKOUT)
         return byAction || byExtra
+    }
+
+    private fun takeOpenNutrition(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val byExtra = intent.getBooleanExtra(EXTRA_OPEN_NUTRITION, false)
+        intent.removeExtra(EXTRA_OPEN_NUTRITION)
+        return byExtra
     }
 
     private fun takeStartTemplate(intent: Intent?): Long? {
@@ -126,6 +139,9 @@ class MainActivity : ComponentActivity() {
 
         /** Виджет просит открыть текущую тренировку сразу. */
         const val EXTRA_OPEN_WORKOUT = "open_workout"
+
+        /** Виджет просит открыть вкладку «Питание». */
+        const val EXTRA_OPEN_NUTRITION = "open_nutrition"
 
         /** Виджет просит начать тренировку с этим шаблоном. */
         const val EXTRA_START_TEMPLATE_ID = "start_template_id"

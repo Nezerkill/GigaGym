@@ -100,6 +100,38 @@ data class NutritionToday(
     val proteinTarget: Int = 120,
 )
 
+/** Шаги за сегодня и прогресс к дневной цели из настроек. */
+@Immutable
+data class StepsToday(
+    val steps: Int? = null,
+    val target: Int = 10_000,
+) {
+    val progress: Float
+        get() = if (steps == null || target <= 0) {
+            0f
+        } else {
+            (steps.toFloat() / target).coerceIn(0f, 1f)
+        }
+
+    val percent: Int
+        get() = if (steps == null || target <= 0) {
+            0
+        } else {
+            kotlin.math.round((steps.toFloat() / target) * 100f).toInt().coerceAtLeast(0)
+        }
+
+    val reachedGoal: Boolean
+        get() = steps != null && target > 0 && steps >= target
+}
+
+/** Вода за сегодня (опционально включается в настройках). */
+@Immutable
+data class WaterToday(
+    val enabled: Boolean = false,
+    val ml: Int = 0,
+    val targetMl: Int = 2_500,
+)
+
 class TodayViewModel(
     private val repository: GymRepository,
     private val settings: AppSettings,
@@ -114,7 +146,21 @@ class TodayViewModel(
     private val today = MutableStateFlow(LocalDate.now())
 
     private val _healthSnapshot = MutableStateFlow<HealthSnapshot?>(null)
-    val healthSnapshot: StateFlow<HealthSnapshot?> = _healthSnapshot.asStateFlow()
+
+    /** Шаги за сегодня и дневная цель для плашки на главном экране. */
+    val stepsToday: StateFlow<StepsToday> = combine(
+        _healthSnapshot,
+        settings.state.map { it.dailyStepsTarget },
+    ) { snapshot, target ->
+        StepsToday(
+            steps = snapshot?.steps,
+            target = target,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        StepsToday(target = settings.current.dailyStepsTarget),
+    )
 
     /** Однократное сообщение об импортированном весе; гасится после показа. */
     private val _weightNotice = MutableStateFlow<Double?>(null)
@@ -157,19 +203,47 @@ class TodayViewModel(
         ),
     )
 
+    /** Прогресс по воде за сегодня (показывается только при включённой настройке). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val waterToday: StateFlow<WaterToday> = combine(
+        today.flatMapLatest { date -> repository.waterLogs(date.toEpochDay()) },
+        settings.state,
+    ) { logs, settingsState ->
+        WaterToday(
+            enabled = settingsState.waterTrackerEnabled,
+            ml = logs.sumOf { it.ml }.coerceAtLeast(0),
+            targetMl = settingsState.waterTargetMl,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        WaterToday(
+            enabled = settings.current.waterTrackerEnabled,
+            targetMl = settings.current.waterTargetMl,
+        ),
+    )
+
+    fun addWater(deltaMl: Int) {
+        val day = today.value.toEpochDay()
+        viewModelScope.launch { repository.addWaterMl(day, deltaMl) }
+    }
+
     init {
         refreshHealth()
     }
 
     /**
-     * Сон, шаги, пульс покоя и вес из Health Connect, если разрешения выданы.
+     * Шаги за сегодня и свежий вес из Health Connect, если разрешения выданы.
      * Свежий вес попутно записывается в дневник; сообщение показывается только
      * при реальном изменении, чтобы автозапуск не спамил.
      */
     fun refreshHealth() {
         viewModelScope.launch(Dispatchers.IO) {
             val granted = runCatching { health.grantedReadPermissions() }.getOrDefault(emptySet())
-            if (granted.isEmpty()) return@launch
+            if (granted.isEmpty()) {
+                _healthSnapshot.value = null
+                return@launch
+            }
             runCatching { health.importLatestWeightIfChanged() }.getOrNull()
                 ?.let { _weightNotice.value = it }
             _healthSnapshot.value = runCatching { health.snapshot() }.getOrNull()

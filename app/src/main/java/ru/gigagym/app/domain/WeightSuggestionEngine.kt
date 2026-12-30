@@ -74,6 +74,7 @@ object WeightSuggestionEngine {
 
         val lastSets = setsFor(last)
         val lastWeight = lastSets.maxOf { it.weightKg }
+        val isBodyweightLast = !plan.isTimed && lastWeight <= 0.001
         val topWeightSets = lastSets.filter { it.weightKg >= lastWeight - 0.001 }
         val allAtTop = topWeightSets.isNotEmpty() &&
             topWeightSets.all { quantity(it, plan.isTimed) >= plan.repMax }
@@ -84,12 +85,17 @@ object WeightSuggestionEngine {
         val previousFail = previous != null &&
             missedLowerBound(setsFor(previous), plan.repMin, plan.isTimed)
 
-        val lastLine = if (plan.isTimed) {
-            "В прошлый раз продержался ${lastSets.maxOf { it.durationSeconds!! }} с${rirSuffix(topWeightSets)}."
-        } else {
-            "В прошлый раз ${lastWeight.format()} кг, " +
-                topWeightSets.sortedBy { it.setNumber }.joinToString(", ") { quantity(it, plan.isTimed).toString() } +
-                rirSuffix(topWeightSets) + "."
+        val lastLine = when {
+            plan.isTimed ->
+                "В прошлый раз продержался ${lastSets.maxOf { it.durationSeconds!! }} с${rirSuffix(topWeightSets)}."
+            isBodyweightLast ->
+                "В прошлый раз со своим весом, " +
+                    topWeightSets.sortedBy { it.setNumber }.joinToString(", ") { quantity(it, false).toString() } +
+                    rirSuffix(topWeightSets) + "."
+            else ->
+                "В прошлый раз ${lastWeight.format()} кг, " +
+                    topWeightSets.sortedBy { it.setNumber }.joinToString(", ") { quantity(it, plan.isTimed).toString() } +
+                    rirSuffix(topWeightSets) + "."
         }
 
         // Новый вес должен собираться из имеющихся блинов, а не быть
@@ -113,7 +119,9 @@ object WeightSuggestionEngine {
             candidate
         }
 
-        val decreasedWeight = run {
+        val decreasedWeight = if (isBodyweightLast) {
+            0.0
+        } else {
             var candidate = loadable(lastWeight - plan.stepKg)
             if (loadStepKg > 0.0 && lastWeight > minWeightKg + 0.001) {
                 while (candidate > lastWeight - loadStepKg + 0.001 && candidate > minWeightKg + 0.001) {
@@ -123,7 +131,9 @@ object WeightSuggestionEngine {
             candidate
         }
 
-        val effectiveWeight = deloadFactor?.let { loadable(roundToStep(lastWeight * it, plan.stepKg)) }
+        val effectiveWeight = deloadFactor?.let {
+            if (isBodyweightLast) 0.0 else loadable(roundToStep(lastWeight * it, plan.stepKg))
+        }
 
         // Линейная схема прибавляет шаг после выполненной тренировки, фиксированная
         // не прибавляет никогда; двойная остаётся по умолчанию.
@@ -137,10 +147,10 @@ object WeightSuggestionEngine {
                 weightKg = effectiveWeight,
                 kind = SuggestionKind.HOLD,
                 reason = lastLine,
-                advice = if (plan.isTimed) {
-                    "Разгрузочная неделя: на один подход меньше."
-                } else {
-                    "Разгрузочная неделя: ${effectiveWeight.format()} кг и на один подход меньше."
+                advice = when {
+                    plan.isTimed -> "Разгрузочная неделя: на один подход меньше."
+                    isBodyweightLast -> "Разгрузочная неделя: со своим весом и на один подход меньше."
+                    else -> "Разгрузочная неделя: ${effectiveWeight.format()} кг и на один подход меньше."
                 },
                 targetReps = plan.repMin..plan.repMax,
                 lastWeightKg = lastWeight,
@@ -152,15 +162,15 @@ object WeightSuggestionEngine {
             thisFail && previousFail -> WeightSuggestion(
                 weightKg = if (plan.isTimed) lastWeight else decreasedWeight,
                 kind = SuggestionKind.DECREASE,
-                reason = if (plan.isTimed) {
-                    "Два раза подряд не вышло продержаться ${plan.repMin} с."
-                } else {
-                    "Два раза подряд не вышло ${plan.repMin} повторов с ${lastWeight.format()} кг."
+                reason = when {
+                    plan.isTimed -> "Два раза подряд не вышло продержаться ${plan.repMin} с."
+                    isBodyweightLast -> "Два раза подряд не вышло ${plan.repMin} повторов со своим весом."
+                    else -> "Два раза подряд не вышло ${plan.repMin} повторов с ${lastWeight.format()} кг."
                 },
-                advice = if (plan.isTimed) {
-                    "Сократи время до ${plan.repMin} с и вернись в диапазон ${plan.repMin}–${plan.repMax} с."
-                } else {
-                    "Снизь до ${decreasedWeight.format()} кг и вернись в диапазон ${plan.repMin}–${plan.repMax}."
+                advice = when {
+                    plan.isTimed -> "Сократи время до ${plan.repMin} с и вернись в диапазон ${plan.repMin}–${plan.repMax} с."
+                    isBodyweightLast -> "Облегчи вариант или снизь темп, чтобы вернуться в диапазон ${plan.repMin}–${plan.repMax}."
+                    else -> "Снизь до ${decreasedWeight.format()} кг и вернись в диапазон ${plan.repMin}–${plan.repMax}."
                 },
                 targetReps = plan.repMin..plan.repMax,
                 lastWeightKg = lastWeight,
@@ -173,10 +183,10 @@ object WeightSuggestionEngine {
                 weightKg = if (plan.isTimed) lastWeight else increasedWeight,
                 kind = SuggestionKind.INCREASE,
                 reason = lastLine,
-                advice = if (plan.isTimed) {
-                    "Сегодня попробуй продержаться ${plan.repMax + 5} с."
-                } else {
-                    "Сегодня попробуй ${increasedWeight.format()} кг."
+                advice = when {
+                    plan.isTimed -> "Сегодня попробуй продержаться ${plan.repMax + 5} с."
+                    isBodyweightLast -> "Сегодня попробуй добавить ${increasedWeight.format()} кг или сделать больше повторов со своим весом."
+                    else -> "Сегодня попробуй ${increasedWeight.format()} кг."
                 },
                 targetReps = plan.repMin..plan.repMax,
                 lastWeightKg = lastWeight,
@@ -200,6 +210,11 @@ object WeightSuggestionEngine {
                     } else {
                         "Попробуй продержаться до ${plan.repMax} с."
                     }
+                    isBodyweightLast && allAtTop ->
+                        "Оставь свой вес: ${plan.repMax} повторов уже взяты, но без запаса. " +
+                            "Сделай чище или добавь вес вручную."
+                    isBodyweightLast ->
+                        "Продолжай со своим весом и добери до ${plan.repMax} повторов."
                     allAtTop -> "Оставь ${lastWeight.format()} кг: ${plan.repMax} повторов уже взяты, " +
                         "но без запаса. Сделай чище или добавь вес вручную."
                     else -> "Оставь ${lastWeight.format()} кг и добери до ${plan.repMax} повторов."

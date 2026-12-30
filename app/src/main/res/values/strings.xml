@@ -8,4 +8,11 @@
     <string name="widget_placeholder_progress">0 / 24</string>
     <string name="widget_placeholder_streak">Серия: 0 нед.</string>
     <string name="widget_placeholder_button">Начать тренировку</string>
+    <string name="widget_steps_nutrition_description">Шаги за день и прогресс по калориям и белку</string>
+    <string name="widget_sn_steps_label">Шаги</string>
+    <string name="widget_sn_steps_placeholder">6 420</string>
+    <string name="widget_sn_steps_sub_placeholder">цель 8 000</string>
+    <string name="widget_sn_nutrition_label">Питание</string>
+    <string name="widget_sn_nutrition_placeholder">1 850 ккал</string>
+    <string name="widget_sn_nutrition_sub_placeholder">Б 130 г</string>
 </resources>

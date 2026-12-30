@@ -56,6 +56,7 @@ import ru.gigagym.app.data.media.machinePhoto
 import ru.gigagym.app.data.media.techniquePhoto
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.seed.ExerciseAliases
+import ru.gigagym.app.domain.BodyweightSupport
 import ru.gigagym.app.domain.Technique3dCatalog
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
@@ -277,6 +278,14 @@ fun ExerciseDetailScreen(
                             "Гриф: ${(exercise.barWeightKg ?: 20.0).format()} кг",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (exercise.equipment != Equipment.BODYWEIGHT && BodyweightSupport.isSupported(exercise)) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Можно выполнять со своим весом (0 кг)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     val aliases = remember(exercise.name) { ExerciseAliases.aliasesOf(exercise.name) }

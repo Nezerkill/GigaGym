@@ -38,6 +38,12 @@ data class SettingsState(
     val plateWeightsKg: Set<Double> = setOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25),
     /** Выгружать завершённую тренировку в Health Connect автоматически. */
     val healthAutoExport: Boolean = false,
+    /** Дневная цель шагов для карточки на главном экране. */
+    val dailyStepsTarget: Int = 10_000,
+    /** Опциональный трекер воды (включается в настройках). */
+    val waterTrackerEnabled: Boolean = false,
+    /** Дневная цель воды в миллилитрах. */
+    val waterTargetMl: Int = 2_500,
     /** Дневная цель по калориям и БЖУ. */
     val nutritionKcalTarget: Int = 2200,
     val nutritionProteinTarget: Int = 120,
@@ -133,6 +139,9 @@ class AppSettings(context: Context) {
             deloadSnoozeUntilEpochDay = imported.deloadSnoozeUntilEpochDay.coerceIn(0L, maxEpochDay),
             deloadWeekStartEpochDay = imported.deloadWeekStartEpochDay.coerceIn(0L, maxEpochDay),
             plateWeightsKg = validPlates,
+            dailyStepsTarget = imported.dailyStepsTarget.coerceIn(500, 100_000),
+            waterTrackerEnabled = imported.waterTrackerEnabled,
+            waterTargetMl = imported.waterTargetMl.coerceIn(500, 10_000),
             nutritionKcalTarget = imported.nutritionKcalTarget.coerceIn(800, 10_000),
             nutritionProteinTarget = imported.nutritionProteinTarget.coerceIn(20, 500),
             nutritionFatTarget = imported.nutritionFatTarget.coerceIn(15, 300),

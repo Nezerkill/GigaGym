@@ -42,6 +42,7 @@ import ru.gigagym.app.data.media.previewPhoto
 import ru.gigagym.app.data.model.Equipment
 import ru.gigagym.app.data.model.MuscleGroup
 import ru.gigagym.app.data.seed.ExerciseAliases
+import ru.gigagym.app.domain.BodyweightSupport
 import ru.gigagym.app.domain.format
 import ru.gigagym.app.ui.components.AppCard
 import ru.gigagym.app.ui.components.EmptyState
@@ -240,8 +241,13 @@ private fun ExerciseCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                val canBodyweight = exercise.equipment != Equipment.BODYWEIGHT &&
+                    BodyweightSupport.isSupported(exercise)
                 Text(
-                    "${exercise.muscleGroup.label} · ${exercise.equipment.label}",
+                    buildString {
+                        append("${exercise.muscleGroup.label} · ${exercise.equipment.label}")
+                        if (canBodyweight) append(" · свой вес")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

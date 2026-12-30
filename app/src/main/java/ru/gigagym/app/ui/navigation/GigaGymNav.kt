@@ -126,11 +126,13 @@ private val tabs = listOf(
 fun GigaGymNav(
     container: AppContainer,
     openWorkout: Boolean = false,
+    openNutrition: Boolean = false,
     openStartTemplateId: Long? = null,
     openGoalId: Long? = null,
     onStartTemplateConsumed: () -> Unit = {},
     onOpenGoalConsumed: () -> Unit = {},
     onOpenWorkoutConsumed: () -> Unit = {},
+    onOpenNutritionConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -164,6 +166,13 @@ fun GigaGymNav(
         // Поглощаем запрос: иначе он остаётся true и срабатывает снова при
         // каждом пересоздании композиции.
         if (openWorkout) onOpenWorkoutConsumed()
+    }
+
+    LaunchedEffect(openNutrition) {
+        if (openNutrition && container.settings.current.onboardingDone) {
+            navigateTab(Routes.NUTRITION)
+        }
+        if (openNutrition) onOpenNutritionConsumed()
     }
 
     // Кнопка «Начать тренировку» в виджете: создаёт сессию, если активной нет,
@@ -311,6 +320,7 @@ fun GigaGymNav(
                     },
                     onOpenExercise = { navController.navigate(Routes.exercise(it)) },
                     onOpenNutrition = { navigateTab(Routes.NUTRITION) },
+                    onOpenSettings = { navigateTab(Routes.SETTINGS) },
                 )
             }
 
@@ -431,7 +441,12 @@ fun GigaGymNav(
             composable(Routes.PROGRESS) {
                 val viewModel: ProgressViewModel = viewModel(
                     factory = appViewModelFactory {
-                        ProgressViewModel(container.repository, container.photos)
+                        ProgressViewModel(
+                            repository = container.repository,
+                            photos = container.photos,
+                            settings = container.settings,
+                            health = container.health,
+                        )
                     },
                 )
                 ProgressScreen(

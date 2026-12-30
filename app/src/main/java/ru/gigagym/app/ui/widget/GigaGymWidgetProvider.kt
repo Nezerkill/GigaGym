@@ -450,7 +450,10 @@ class GigaGymWidgetProvider : AppWidgetProvider() {
     }
 }
 
-/** Единая точка обновления виджета для остального приложения. */
+/** Единая точка обновления виджетов для остального приложения. */
 object WidgetUpdater {
-    fun request(context: Context) = GigaGymWidgetProvider.requestUpdate(context)
+    fun request(context: Context) {
+        GigaGymWidgetProvider.requestUpdate(context)
+        StepsNutritionWidgetProvider.requestUpdate(context)
+    }
 }

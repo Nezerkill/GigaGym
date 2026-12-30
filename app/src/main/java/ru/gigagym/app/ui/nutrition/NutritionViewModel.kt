@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.gigagym.app.data.db.entity.FoodProductEntity
+import ru.gigagym.app.data.db.entity.MealTemplateEntity
 import ru.gigagym.app.data.db.entity.NutritionEntryEntity
 import ru.gigagym.app.data.nutrition.BarcodeLookupResult
 import ru.gigagym.app.data.nutrition.GeminiKeyStore
@@ -46,6 +47,10 @@ data class NutritionUiState(
     val carbsTarget: Int = 250,
     val recentFoods: List<RecentFoodItem> = emptyList(),
     val savedProducts: List<FoodProductEntity> = emptyList(),
+    val mealTemplates: List<MealTemplateEntity> = emptyList(),
+    val waterTrackerEnabled: Boolean = false,
+    val waterMl: Int = 0,
+    val waterTargetMl: Int = 2_500,
     val hasPreviousDayEntries: Boolean = false,
     val latestBodyWeightKg: Double? = null,
 )
@@ -88,13 +93,18 @@ class NutritionViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val state: StateFlow<NutritionUiState> = combine(
         selectedDay.flatMapLatest { day ->
-            repository.nutritionEntries(day.toEpochDay()).map { entries -> day to entries }
+            combine(
+                repository.nutritionEntries(day.toEpochDay()),
+                repository.waterLogs(day.toEpochDay()),
+            ) { entries, water -> Triple(day, entries, water.sumOf { it.ml }.coerceAtLeast(0)) }
         },
         repository.allNutrition,
-        repository.foodProducts,
+        combine(repository.foodProducts, repository.mealTemplates) { products, templates ->
+            products to templates
+        },
         repository.bodyWeights,
         settings.state,
-    ) { (day, entries), allEntries, products, weights, settingsState ->
+    ) { (day, entries, waterMl), allEntries, (products, templates), weights, settingsState ->
         val prevDay = day.minusDays(1).toEpochDay()
         NutritionUiState(
             loading = false,
@@ -111,10 +121,32 @@ class NutritionViewModel(
             carbsTarget = settingsState.nutritionCarbsTarget,
             recentFoods = NutritionLogic.extractRecentFoods(allEntries, limit = 10),
             savedProducts = products,
+            mealTemplates = templates,
+            waterTrackerEnabled = settingsState.waterTrackerEnabled,
+            waterMl = waterMl,
+            waterTargetMl = settingsState.waterTargetMl,
             hasPreviousDayEntries = allEntries.any { it.epochDay == prevDay },
             latestBodyWeightKg = weights.lastOrNull()?.kg,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NutritionUiState(date = lastToday))
+
+    fun addWater(deltaMl: Int) {
+        val day = selectedDay.value.toEpochDay()
+        viewModelScope.launch { repository.addWaterMl(day, deltaMl) }
+    }
+
+    fun saveMealTemplate(id: Long, name: String, items: List<ru.gigagym.app.domain.MealTemplateItem>) {
+        viewModelScope.launch { repository.saveMealTemplate(id, name, items) }
+    }
+
+    fun deleteMealTemplate(id: Long) {
+        viewModelScope.launch { repository.deleteMealTemplate(id) }
+    }
+
+    fun logMealTemplate(template: MealTemplateEntity, multiplier: Double = 1.0) {
+        val day = selectedDay.value.toEpochDay()
+        viewModelScope.launch { repository.logMealTemplate(template, day, multiplier) }
+    }
 
     /** При смене суток переводит экран на новый день, если был открыт «сегодня». */
     fun refreshDate() {

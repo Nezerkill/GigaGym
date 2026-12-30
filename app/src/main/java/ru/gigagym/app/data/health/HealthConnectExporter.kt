@@ -7,8 +7,6 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
-import androidx.health.connect.client.records.RestingHeartRateRecord
-import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Device
@@ -40,46 +38,17 @@ enum class HealthAvailability {
 data class HealthExportResult(val sessions: Int, val weights: Int)
 
 /**
- * Свежие данные из Health Connect для оценки готовности. Все поля необязательны:
- * источник может отдавать не всё.
+ * Свежие данные из Health Connect: шаги за сегодня и последний вес тела.
+ * Все поля необязательны: источник может отдавать не всё.
  */
 data class HealthSnapshot(
-    val sleepMinutes: Int? = null,
     val steps: Int? = null,
-    val restingHeartRate: Int? = null,
     val weightKg: Double? = null,
-) {
-    /**
-     * Грубая оценка готовности 0–100 по сну и пульсу покоя. Это подсказка, а не
-     * медицинская оценка: без личной базовой линии пульса точность ограничена.
-     */
-    val readiness: Int?
-        get() {
-            if (sleepMinutes == null && restingHeartRate == null) return null
-            var score = 70
-            sleepMinutes?.let { minutes ->
-                score += when {
-                    minutes >= 420 -> 20
-                    minutes >= 360 -> 10
-                    minutes >= 300 -> 0
-                    else -> -20
-                }
-            }
-            restingHeartRate?.let { hr ->
-                score += when {
-                    hr <= 55 -> 10
-                    hr <= 65 -> 5
-                    hr <= 75 -> 0
-                    else -> -10
-                }
-            }
-            return score.coerceIn(0, 100)
-        }
-}
+)
 
 /**
  * Экспорт в Health Connect: завершённые тренировки и замеры веса; чтение
- * используется для импорта сна, шагов, пульса и веса.
+ * используется для импорта шагов за сегодня и веса тела.
  *
  * Для идемпотентности каждой записи задаётся стабильный clientRecordId,
  * поэтому повторный экспорт обновляет те же данные, а не создаёт дубли.
@@ -94,11 +63,9 @@ class HealthConnectExporter(
         HealthPermission.getWritePermission(WeightRecord::class),
     )
 
-    /** Разрешения на чтение: сон, шаги, пульс покоя и вес. */
+    /** Разрешения на чтение: шаги за сегодня и вес тела. */
     val readPermissions: Set<String> = setOf(
-        HealthPermission.getReadPermission(SleepSessionRecord::class),
         HealthPermission.getReadPermission(StepsRecord::class),
-        HealthPermission.getReadPermission(RestingHeartRateRecord::class),
         HealthPermission.getReadPermission(WeightRecord::class),
     )
 
@@ -202,8 +169,8 @@ class HealthConnectExporter(
     }
 
     /**
-     * Свежие сон, шаги, пульс покоя и вес из Health Connect. Читает только то,
-     * на что есть разрешение; при отсутствии данных поле остаётся null.
+     * Свежие шаги за сегодня и вес из Health Connect. Читает только то,
+     * на что есть разрешение; при отсутствии доступа поле остаётся null.
      */
     suspend fun snapshot(): HealthSnapshot {
         val granted = grantedReadPermissions()
@@ -211,31 +178,6 @@ class HealthConnectExporter(
         val client = client()
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
-
-        val sleepMinutes = if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
-            val from = now.minus(2, ChronoUnit.DAYS)
-            val sleepRecords = mutableListOf<SleepSessionRecord>()
-            var pageToken: String? = null
-            for (page in 0 until MAX_SLEEP_PAGES) {
-                val response = client.readRecords(
-                    ReadRecordsRequest(
-                        recordType = SleepSessionRecord::class,
-                        timeRangeFilter = TimeRangeFilter.between(from, now),
-                        pageToken = pageToken,
-                    ),
-                )
-                sleepRecords += response.records
-                pageToken = response.pageToken
-                if (pageToken == null) break
-            }
-            sleepRecords
-                .filter { it.endTime.isAfter(now.minus(1, ChronoUnit.DAYS)) }
-                .map { TimeInterval(it.startTime, it.endTime) }
-                .let(::totalNonOverlappingMinutes)
-                .takeIf { it > 0 }
-        } else {
-            null
-        }
 
         val steps = if (HealthPermission.getReadPermission(StepsRecord::class) in granted) {
             val startOfDay = LocalDate.now().atStartOfDay(zone).toInstant()
@@ -247,21 +189,7 @@ class HealthConnectExporter(
                     timeRangeFilter = TimeRangeFilter.between(startOfDay, now),
                 ),
             )
-            aggregate[StepsRecord.COUNT_TOTAL]?.toInt()
-        } else {
-            null
-        }
-
-        val restingHeartRate = if (HealthPermission.getReadPermission(RestingHeartRateRecord::class) in granted) {
-            val from = now.minus(7, ChronoUnit.DAYS)
-            client.readRecords(
-                ReadRecordsRequest(
-                    recordType = RestingHeartRateRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(from, now),
-                    ascendingOrder = false,
-                    pageSize = 1,
-                ),
-            ).records.firstOrNull()?.beatsPerMinute?.toInt()
+            aggregate[StepsRecord.COUNT_TOTAL]?.toInt() ?: 0
         } else {
             null
         }
@@ -281,9 +209,7 @@ class HealthConnectExporter(
         }
 
         return HealthSnapshot(
-            sleepMinutes = sleepMinutes,
             steps = steps,
-            restingHeartRate = restingHeartRate,
             weightKg = weightKg,
         )
     }
@@ -328,7 +254,6 @@ class HealthConnectExporter(
 
     private companion object {
         const val MAX_BATCH = 500
-        const val MAX_SLEEP_PAGES = 10
     }
 }
 
